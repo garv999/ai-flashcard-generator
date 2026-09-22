@@ -3,7 +3,7 @@ import { CloseIcon, SparklesIcon, CardsIcon } from './Icons.jsx'
 import { fetchProviderStatus } from '../services/aiProxy.js'
 
 const PROVIDERS = [
-  { id: 'demo', name: 'Demo', sub: 'No key needed' },
+  { id: 'demo', name: 'Demo', sub: 'Preview · offline' },
   { id: 'gemini', name: 'Gemini', sub: 'gemini-3.6-flash' },
 ]
 
@@ -100,9 +100,9 @@ export default function SettingsModal({ settings, onSave, onClose }) {
               })}
             </div>
             <p className="field-note">
-              The API key is configured on the server and never sent from your browser. Demo mode
-              runs fully offline with no key. To enable Gemini, set GEMINI_API_KEY in the
-              server&apos;s environment.
+              Demo is a preview mode — it builds cards offline on your device with no key. Gemini
+              generates real AI cards; its API key is configured on the server and never sent from
+              your browser. To enable Gemini, set GEMINI_API_KEY in the server&apos;s environment.
             </p>
           </section>
 

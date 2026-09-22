@@ -1587,6 +1587,34 @@ a {
   color: var(--danger);
 }
 
+/* Preview-mode note under the topic form (Demo provider only). */
+.topic-preview-note {
+  margin: var(--s-3) 0 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+
+.topic-preview-note strong {
+  color: var(--text);
+}
+
+.topic-preview-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--brand);
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.topic-preview-link:hover {
+  opacity: 0.8;
+}
+
 /* ============================================================
    Banner (errors, notes)
    ============================================================ */

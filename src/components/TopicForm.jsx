@@ -3,13 +3,15 @@ import { SparklesIcon } from './Icons.jsx'
 
 const MIN_LENGTH = 10
 
-export default function TopicForm({ onGenerate, loading }) {
+export default function TopicForm({ onGenerate, loading, provider = 'demo', onConnectGemini }) {
   const [topic, setTopic] = useState('')
   const [error, setError] = useState('')
 
   const trimmedLength = topic.trim().length
   const remaining = MIN_LENGTH - trimmedLength
   const ready = trimmedLength >= MIN_LENGTH
+  // Demo builds cards offline from templates — real AI generation needs Gemini.
+  const isLive = provider === 'gemini'
 
   function handleSubmit(e) {
     e.preventDefault()
@@ -52,9 +54,22 @@ export default function TopicForm({ onGenerate, loading }) {
             Enter {remaining} more character{remaining === 1 ? '' : 's'}…
           </span>
         ) : (
-          <span className="hint ok">Ready — 10 question/answer cards will be generated.</span>
+          <span className="hint ok">
+            {isLive
+              ? 'Ready — 10 question/answer cards will be generated.'
+              : 'Ready — 10 preview cards will be generated.'}
+          </span>
         )}
       </div>
+      {!isLive && (
+        <p className="topic-preview-note" role="note">
+          <strong>Preview mode</strong> — cards are built offline on your device.{' '}
+          <button type="button" className="topic-preview-link" onClick={onConnectGemini}>
+            Connect Gemini
+          </button>{' '}
+          for real AI-generated cards.
+        </p>
+      )}
     </form>
   )
 }

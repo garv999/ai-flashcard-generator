@@ -474,7 +474,12 @@ export default function App() {
 
           <PdfUpload onGenerate={handleGeneratePdf} loading={loading} />
 
-          <TopicForm onGenerate={handleGenerate} loading={loading} />
+          <TopicForm
+            onGenerate={handleGenerate}
+            loading={loading}
+            provider={settings.provider}
+            onConnectGemini={() => setShowSettings(true)}
+          />
 
           {!user && (
             <div className="banner demo-hint" role="note">
