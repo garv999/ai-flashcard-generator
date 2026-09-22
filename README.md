@@ -1,41 +1,39 @@
 # AI Flashcard Generator
 
-Turn any topic or PDF into a flashcard deck, then learn it with spaced
-repetition, quizzes, a study plan, semantic search, and an adaptive AI tutor. An
-on-device ML model predicts which cards you are about to forget, and a
-recommendation engine ranks what to study next. Runs instantly in the browser
-with no account, and syncs to the cloud when you sign in.
+**Turn any topic or PDF into a study deck — then let AI help you actually remember it.**
+
+Generate flashcards with Google Gemini, drill them with spaced repetition, and let
+an on-device ML model predict what you're about to forget and tell you what to
+review next. Start instantly in the browser, no account required.
+
+### ▶ [**Live Demo**](https://ai-flashcard-generator-six.vercel.app/)
 
 ![React](https://img.shields.io/badge/React-18-61dafb?logo=react&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-5-646cff?logo=vite&logoColor=white)
+![Gemini](https://img.shields.io/badge/Google-Gemini-4285F4?logo=google&logoColor=white)
 ![Firebase](https://img.shields.io/badge/Firebase-Auth%20%2B%20Firestore-ffca28?logo=firebase&logoColor=black)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
+![AI Flashcard Generator landing page with 3D study dashboard](docs/screenshots/landing.png)
+
+![Study Analytics dashboard showing reviews, accuracy, streak, mastery distribution, and activity heatmap](docs/screenshots/analytics.png)
+
 ---
 
-## Features
+## Highlights
 
-**Generate**
-- Topic to deck on demand, or from a PDF (up to 20 MB, text extracted in-browser).
-- Works offline in Demo mode with no API key; switch to OpenAI or Claude in Settings (keys stay server-side).
+- **Gemini-powered generation** — turn a topic or an uploaded PDF (text extracted in-browser) into a full deck of flashcards in seconds.
+- **RAG study tutor** — a per-deck AI coach that answers from *your own* PDFs and cites the exact page and section it used.
+- **On-device forgetting model** — a from-scratch logistic-regression model predicts each card's forgetting risk and ranks what to study next; your review data never leaves the browser.
+- **Spaced repetition + adaptive exams** — SM-2 scheduling (`Again / Hard / Good / Easy`) plus exams that target your weakest cards.
+- **Analytics** — streaks, retention, mastery, and an activity heatmap.
+- **Cloud sync** — sign in with Google or email to sync decks and progress via Firebase / Firestore.
 
-**Study**
-- Browse, SM-2 spaced repetition (`Again / Hard / Good / Easy`), and auto-generated multiple-choice quizzes.
-- Personalized study plan with a "Recommended next" panel.
-- Semantic search across your whole library, with keyword fallback.
+---
 
-**Adaptive AI Tutor**
-- Per-deck tutor with Explain, Practice, Hint, Review, Misconception, and Recommend modes that adapt to what you already know.
-- RAG over uploaded PDFs: answers cite page and section, and say so plainly when the material does not cover a question.
-- Renders Mermaid diagrams and tables when a concept is clearer visually.
+## Tech Stack
 
-**Learning Intelligence**
-- On-device ML (logistic regression, no ML framework) predicts each card's forgetting probability with reasons, learning from your own reviews. Falls back to an SRS estimate and labels every prediction ML or SRS. No learning data leaves your device.
-- Recommendation engine ranks what to study next from ten real signals, with typed reasons, surfaced in Analytics and the study plan.
-- Analytics: streaks, retention, mastery, activity heatmap, and weak-concept insights.
-
-**Accounts**
-- Demo mode saves everything in `localStorage`; sign in (Google or email) to sync via Firestore.
+React 18 · Vite 5 · Firebase (Auth + Firestore) · Google Gemini via a serverless proxy that keeps the API key server-side · RAG with Gemini embeddings and cosine-similarity retrieval · client-side ML (logistic regression) · pdf.js · Mermaid · React Three Fiber · plain-CSS design system
 
 ---
 
@@ -46,91 +44,25 @@ npm install
 npm run dev
 ```
 
-Opens in Demo mode (default http://localhost:5173) with no key or account needed.
+Opens in Demo mode (http://localhost:5173) — no key or account needed.
 
-**Real AI (optional):** copy `.env.example` to `.env`, set `OPENAI_API_KEY` and/or `ANTHROPIC_API_KEY` (no `VITE_` prefix), then pick the provider in Settings. Calls are proxied through `api/ai.js`, so keys never reach the browser.
-
-**Cloud sync (optional):** set the `VITE_FIREBASE_*` values in `.env` and deploy `firestore.rules`. Without them, the app runs fully in Demo mode.
+- **Real AI (optional):** copy `.env.example` → `.env`, set `GEMINI_API_KEY` (no `VITE_` prefix), then pick Gemini in Settings. Requests are proxied through `api/ai.js`, so the key never reaches the browser.
+- **Cloud sync (optional):** set `VITE_FIREBASE_*` in `.env` and deploy `firestore.rules`.
 
 ---
 
 ## Project Structure
 
 ```
-ai-flashcard-generator/
-├── index.html
-├── package.json
-├── vite.config.js
-├── firestore.rules              # Firestore security rules (per-user data)
-├── .env.example                 # Firebase + server-side key template
-├── api/
-│   └── ai.js                    # Serverless proxy (injects provider keys)
-├── public/
-│   ├── favicon.svg
-│   └── iphone.glb               # 3D hero model
-└── src/
-    ├── main.jsx                 # App entry point
-    ├── App.jsx                  # State and orchestration
-    ├── index.css                # Design system (tokens, dark theme, animations)
-    ├── components/
-    │   ├── Header.jsx  Sidebar.jsx  TopicForm.jsx  PdfUpload.jsx
-    │   ├── StudyView.jsx  Flashcard.jsx  ReviewSession.jsx  QuizSession.jsx
-    │   ├── StudyPlanPanel.jsx           # Adaptive study plan
-    │   ├── ChatAssistant.jsx            # AI study coach (chat + RAG + visuals)
-    │   ├── MessageContent.jsx  Mermaid.jsx   # Rich message + diagram rendering
-    │   ├── AnalyticsModal.jsx            # Study analytics dashboard
-    │   ├── LearningIntelligenceModal.jsx # Learning-intelligence dashboard
-    │   ├── AuthModal.jsx  SettingsModal.jsx
-    │   ├── CinematicHero.jsx  Iphone3D.jsx  Ambient.jsx  HeroStats.jsx
-    │   └── Icons.jsx                     # Reusable SVG icons
-    ├── services/
-    │   ├── aiService.js         # Demo / OpenAI / Anthropic generation + coach
-    │   ├── aiProxy.js           # Client wrapper for the /api/ai proxy
-    │   ├── pdfService.js        # In-browser PDF text extraction
-    │   ├── srs.js               # SM-2 spaced-repetition scheduling
-    │   ├── quiz.js              # Multiple-choice quiz engine
-    │   ├── analytics.js         # Streaks, retention, mastery, activity
-    │   ├── studyPlan.js         # Adaptive day-by-day plan
-    │   ├── coach.js             # Study-coach analysis + recommendations
-    │   ├── intelligence.js      # Learning-intelligence engine
-    │   ├── diagrams.js          # Offline Mermaid / table generation
-    │   ├── chunking.js  embeddings.js  retrieval.js   # RAG pipeline
-    │   ├── semanticSearch.js    # Vector search over the deck library
-    │   ├── tutor/               # Adaptive AI tutor (intent, state, context, prompt)
-    │   │   ├── intent.js  learningState.js  context.js
-    │   │   ├── prompt.js  demo.js  index.js
-    │   ├── ml/                  # Forgetting-prediction model (client-side ML)
-    │   │   ├── features.js      # Feature engineering + SRS fallback
-    │   │   ├── logistic.js      # Logistic regression (from scratch)
-    │   │   ├── dataset.js       # Review-event log + training data
-    │   │   ├── model.js         # Train / cache / version / persist
-    │   │   └── index.js         # Predictions + prioritization + analytics
-    │   ├── recommend/           # Learning recommendation engine
-    │   │   ├── signals.js  score.js  explain.js
-    │   │   ├── topics.js  index.js
-    │   ├── chat.js  decks.js    # Conversation + deck persistence
-    │   └── firebase.js          # Firebase Auth + Firestore init
-    ├── hooks/                   # Auth, scroll/animation, semantic-search hooks
-    └── utils/                   # storage + auth-error helpers
+src/
+├── App.jsx          # State + orchestration
+├── components/       # Study, quiz, tutor chat, dashboards, hero
+├── services/         # SRS, quiz, analytics, RAG, ML, recommender, AI
+api/ai.js             # Serverless AI proxy (keeps keys server-side)
 ```
-
----
-
-## Tech Stack
-
-React 18 and Vite 5 on the front end; Firebase (Google/email auth + Firestore
-sync); optional OpenAI/Anthropic generation via a serverless proxy that keeps
-keys server-side. RAG and semantic search use a dependency-free embedding and
-cosine-retrieval stack; the forgetting model is a from-scratch, client-side
-logistic regression; the recommendation engine is a deterministic signal-based
-ranker. Also pdf.js, Mermaid, React Three Fiber, GSAP + Lenis, and a plain-CSS
-design system with inline SVG icons.
-
-Accessible by default: keyboard navigation, visible focus rings, ARIA semantics,
-focus-managed dialogs, and reduced-motion support.
 
 ---
 
 ## License
 
-Released under the [MIT License](LICENSE).
+MIT — see [LICENSE](LICENSE).
