@@ -233,10 +233,10 @@ describe('api/ai proxy — rate limit', () => {
 // ===========================================================================
 // Client — Gemini by default, preview fallback
 // ===========================================================================
-describe('client fallback to preview cards', () => {
+describe('topic generation never invents template cards', () => {
   const geminiCards = { candidates: [{ content: { parts: [{ text: '[{"question":"Q?","answer":"A."}]' }] } }] }
 
-  it('falls back to preview cards when the hourly limit is reached, and stops calling Gemini', async () => {
+  it('reports the hourly limit (no template cards), and stops calling Gemini', async () => {
     const fetchMock = vi.fn(async () => ({
       ok: false,
       status: 429,
@@ -244,37 +244,43 @@ describe('client fallback to preview cards', () => {
       text: async () => JSON.stringify({ error: 'Free AI limit reached', code: 'RATE_LIMITED', bucket: 'generate', retryAfter: 600 }),
     }))
     vi.stubGlobal('fetch', fetchMock)
-    const onFallback = vi.fn()
 
-    const cards = await generateFlashcards('Gravity waves', { provider: 'gemini', cardCount: 3 }, { onFallback })
-    expect(cards).toHaveLength(3) // preview cards
-    expect(onFallback).toHaveBeenCalledWith('rate_limited')
+    const err = await generateFlashcards('Gravity waves', { provider: 'gemini', cardCount: 3 }).catch((e) => e)
+    expect(err.code).toBe('RATE_LIMITED')
+    expect(err.message).toBe('Free AI limit reached')
     expect(getAiStatus().limitedUntil).toBeGreaterThan(Date.now() + 500 * 1000)
 
-    // While limited, the next request goes straight to preview — no network call.
+    // While limited, the next request fails fast with when it's back — no network call.
     fetchMock.mockClear()
-    await generateFlashcards('Gravity waves', { provider: 'gemini', cardCount: 2 })
+    const again = await generateFlashcards('Gravity waves', { provider: 'gemini', cardCount: 2 }).catch((e) => e)
     expect(fetchMock).not.toHaveBeenCalled()
+    expect(again.message).toMatch(/limit is used up — it’s back in about 10 min\. You can still make a deck from a PDF or your own text\./)
   })
 
-  it('falls back when Gemini is not configured on the server (501)', async () => {
+  it('reports when Gemini is not configured on the server (501)', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 501, text: async () => JSON.stringify({ error: 'not configured' }) })))
-    const onFallback = vi.fn()
-    const cards = await generateFlashcards('Plate tectonics', { provider: 'gemini', cardCount: 2 }, { onFallback })
-    expect(cards).toHaveLength(2)
-    expect(onFallback).toHaveBeenCalledWith('unavailable')
+    const err = await generateFlashcards('Plate tectonics', { provider: 'gemini', cardCount: 2 }).catch((e) => e)
+    expect(err).toBeInstanceOf(Error)
+    expect(err.message).toMatch(/couldn’t create cards/i)
     expect(getAiStatus().configured).toBe(false)
+    const next = await generateFlashcards('Plate tectonics', { provider: 'gemini', cardCount: 2 }).catch((e) => e)
+    expect(next.message).toMatch(/isn’t set up on this server/)
   })
 
-  it('falls back on a network error but keeps Gemini usable for the next try', async () => {
+  it('reports Gemini overload (503) as busy', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 503, text: async () => JSON.stringify({ error: { message: 'high demand' } }) })))
+    const err = await generateFlashcards('French Revolution', { provider: 'gemini', cardCount: 5 }).catch((e) => e)
+    expect(err.code).toBe('BUSY')
+    expect(err.message).toBe('Gemini is busy right now. Please try again in a moment.')
+  })
+
+  it('reports a network error but keeps Gemini usable for the next try', async () => {
     const fetchMock = vi.fn(async () => {
       throw new TypeError('Failed to fetch')
     })
     vi.stubGlobal('fetch', fetchMock)
-    const onFallback = vi.fn()
-    const cards = await generateFlashcards('Cell biology', { provider: 'gemini', cardCount: 2 }, { onFallback })
-    expect(cards).toHaveLength(2)
-    expect(onFallback).toHaveBeenCalledWith('unavailable')
+    const err = await generateFlashcards('Cell biology', { provider: 'gemini', cardCount: 2 }).catch((e) => e)
+    expect(err.code).toBe('NETWORK')
 
     fetchMock.mockImplementation(async () => ({ ok: true, status: 200, text: async () => JSON.stringify(geminiCards) }))
     const real = await generateFlashcards('Cell biology', { provider: 'gemini', cardCount: 1 })
@@ -354,14 +360,28 @@ describe('client Gemini adapter', () => {
 // Demo mode & existing-service compatibility
 // ===========================================================================
 describe('Demo mode & compatibility', () => {
-  it('generateFlashcards in Demo mode works with no key and no network', async () => {
+  it('Demo mode refuses topic decks with a clear message (no template cards, no network)', async () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
     delete process.env.GEMINI_API_KEY
-    const cards = await generateFlashcards('Gravity', { provider: 'demo', cardCount: 3 })
-    expect(cards).toHaveLength(3)
-    expect(cards[0]).toHaveProperty('question')
+    const err = await generateFlashcards('Gravity', { provider: 'demo', cardCount: 3 }).catch((e) => e)
+    expect(err.message).toBe('Topic decks need Gemini — switch to it in Settings. You can still make a deck from a PDF or your own text.')
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('Demo mode still builds PDF/text decks from the learner\'s own sentences', async () => {
+    const text = 'The Bastille was a fortress and prison in Paris that was stormed on 14 July 1789. ' +
+      'The Estates-General was an assembly of the clergy, the nobility and the commoners of France. ' +
+      'Robespierre was a leading Jacobin and the driving force behind the Reign of Terror.'
+    const cards = await generateFlashcardsFromContent(text, { provider: 'demo', cardCount: 3 }, { sourceLabel: 'text' })
+    expect(cards.length).toBeGreaterThan(0)
+    for (const c of cards) expect(text).toContain(c.answer.replace(/\.$/, '')) // answers quote the source
+    expect(cards.map((c) => c.answer).join(' ')).not.toMatch(/key concept|this material/i)
+  })
+
+  it('Demo mode reports text with no usable sentences instead of inventing cards', async () => {
+    const err = await generateFlashcardsFromContent('Too short. Tiny bits. Nothing else here at all.', { provider: 'demo', cardCount: 3 }, { sourceLabel: 'text' }).catch((e) => e)
+    expect(err).toBeInstanceOf(Error)
   })
 
   it('runChat returns null in Demo mode (offline)', async () => {
@@ -432,26 +452,6 @@ describe('generation options', () => {
     expect(prompt).toContain('exactly 6')
     expect(prompt).toMatch(/advanced learner/i)
     expect(prompt).toMatch(/fill-in-the-blank/i)
-  })
-
-  it('preview mode honours count (up to 20), difficulty and style', async () => {
-    const twenty = await generateFlashcards('Black holes', { provider: 'demo', cardCount: 20 })
-    expect(twenty).toHaveLength(20)
-    expect(new Set(twenty.map((c) => c.question)).size).toBe(20) // no duplicates
-
-    const beginner = await generateFlashcards('Black holes', { provider: 'demo', cardCount: 5, difficulty: 'beginner' })
-    const advanced = await generateFlashcards('Black holes', { provider: 'demo', cardCount: 5, difficulty: 'advanced' })
-    expect(beginner[0].question).not.toBe(advanced[0].question)
-    expect(advanced.map((c) => c.question).join(' ')).toMatch(/trade-offs|edge cases|avoid/i)
-
-    const cloze = await generateFlashcards('Black holes', { provider: 'demo', cardCount: 5, cardStyle: 'cloze' })
-    for (const c of cloze) {
-      expect(c.question).toContain('_____')
-      expect(c.answer.split(' ').length).toBeLessThanOrEqual(4)
-    }
-    const defs = await generateFlashcards('Black holes', { provider: 'demo', cardCount: 5, cardStyle: 'definitions' })
-    expect(defs[0].question).toBe('Black holes')
-    expect(defs.every((c) => !c.question.endsWith('?'))).toBe(true)
   })
 
   it('text mode makes exactly the chosen number of cards from the pasted text', async () => {

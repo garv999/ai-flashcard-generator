@@ -15,7 +15,7 @@
 // and the key is injected server-side from GEMINI_API_KEY. No provider key is
 // ever present in the client bundle, localStorage, or outbound browser requests.
 
-import { callProvider, streamProvider, geminiUsable } from './aiProxy.js'
+import { callProvider, streamProvider, geminiUsable, getAiStatus, aboutTime } from './aiProxy.js'
 import { retrieveForDeck } from './retrieval.js'
 import { coachContextText, coachReply, isCoachingQuestion } from './coach.js'
 import { maybeVisual } from './diagrams.js'
@@ -137,57 +137,12 @@ function extractCards(text) {
 }
 
 // ---------------------------------------------------------------------------
-// Demo / mock generator
+// Offline helpers
 // ---------------------------------------------------------------------------
-// Preview cards for a topic, shaped by difficulty and card style.
-function mockGenerate(topic, count, { difficulty = 'intermediate', style = 'qa' } = {}) {
-  const t = topic.trim()
-  const T = cap(t)
-  const level = {
-    beginner: [
-      { q: `What is ${t} in simple terms?`, a: `${T} is a key concept; in short, it refers to the core idea and the problems it helps solve.` },
-      { q: `Why is ${t} important?`, a: `${T} matters because it underpins related ideas and has practical, real-world applications.` },
-      { q: `Give a real-world example of ${t}.`, a: `A common example of ${t} appears in everyday tools and workflows that rely on it.` },
-      { q: `What are the benefits of ${t}?`, a: `Key benefits of ${t} include efficiency, clarity, and broader applicability across use cases.` },
-      { q: `What is a good first step to learn ${t}?`, a: `Start with the fundamentals of ${t}, then practise with small, concrete examples.` },
-      { q: `How would you summarise ${t} in one sentence?`, a: `${T} is best summarised as a focused idea with clear purpose and practical value.` },
-      { q: `What everyday words describe ${t}?`, a: `Think of ${t} as a practical toolkit: a set of ideas that makes a common task simpler.` },
-    ],
-    intermediate: [
-      { q: `What are the main components of ${t}?`, a: `The main parts of ${t} work together as a system, each handling a distinct responsibility.` },
-      { q: `How does ${t} relate to other concepts?`, a: `${T} connects to neighbouring topics, often serving as a foundation or a building block.` },
-      { q: `What is a common misconception about ${t}?`, a: `People often oversimplify ${t}; the reality involves more nuance and important edge cases.` },
-      { q: `What are the limitations of ${t}?`, a: `${T} has trade-offs and constraints that you should weigh before applying it.` },
-      { q: `What is the history or origin of ${t}?`, a: `${T} evolved over time, shaped by earlier ideas and the needs that motivated it.` },
-      { q: `What questions should you ask about ${t}?`, a: `Ask what problem ${t} solves, how it works, and where it is most useful.` },
-      { q: `How does ${t} work step by step?`, a: `${T} starts from a clear input, applies its core rules in order, and produces a predictable result.` },
-    ],
-    advanced: [
-      { q: `What trade-offs does ${t} force you to make?`, a: `${T} usually trades simplicity against flexibility; the right balance depends on scale and constraints.` },
-      { q: `When should you avoid using ${t}?`, a: `Avoid ${t} when its overhead outweighs its benefits, or when a simpler approach covers the edge cases.` },
-      { q: `Which edge cases break a naive understanding of ${t}?`, a: `Boundary conditions, unusual inputs and interactions with other systems expose the limits of ${t}.` },
-      { q: `How would you explain the mechanism behind ${t} to an expert?`, a: `At its core, ${t} relies on a small set of rules whose interaction produces its observable behaviour.` },
-      { q: `How does ${t} compare with its main alternatives?`, a: `Compared with alternatives, ${t} is stronger in some scenarios and weaker in others; context decides.` },
-      { q: `What open problems or debates surround ${t}?`, a: `Experts still debate how far ${t} generalises and how best to measure its real-world impact.` },
-      { q: `How would you apply ${t} to a new, unfamiliar problem?`, a: `Map the problem onto the core principles of ${t}, test the assumptions, then adapt the details.` },
-    ],
-  }
-  // The chosen level first, then the others, so any count up to 20 is covered.
-  const order = [difficulty, ...DIFFICULTIES.filter((d) => d !== difficulty)]
-  const pool = order.flatMap((d) => level[d] || [])
-  const picks = pool.slice(0, count)
-
-  if (style === 'definitions') {
-    const terms = [t, `the core principle of ${t}`, `a key component of ${t}`, `a common use of ${t}`, `a limitation of ${t}`]
-    return picks.map((p, i) => ({
-      question: cap(i < terms.length ? terms[i] : `${t} — concept ${i + 1}`),
-      answer: p.a,
-    }))
-  }
-  if (style === 'cloze') return picks.map((p) => toCloze(p.a, t))
-  return picks.map(({ q, a }) => ({ question: q, answer: a }))
-}
-
+// There is deliberately no offline generator for a bare topic: without an AI it
+// could only fill templates ("X is a key concept…"), which reads as wrong
+// answers. Topic decks need Gemini; PDF / text decks can still be built
+// offline from the learner's own sentences (mockGenerateFromContent below).
 function cap(s) {
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : s
 }
@@ -231,9 +186,8 @@ function splitSentences(content) {
 function mockGenerateFromContent(content, count, { difficulty = 'intermediate', style = 'qa' } = {}) {
   let sentences = splitSentences(content).filter((s) => s.length >= 40 && s.length <= 320)
 
-  if (!sentences.length) {
-    return mockGenerate('this material', count, { difficulty, style })
-  }
+  // Nothing usable to quote → no cards (the caller reports "not enough text").
+  if (!sentences.length) return []
 
   // Beginners get the shorter, simpler sentences; advanced the denser ones.
   if (difficulty !== 'intermediate') {
@@ -402,26 +356,49 @@ function fallbackReason(err) {
 // ---------------------------------------------------------------------------
 // Public entry point
 // ---------------------------------------------------------------------------
-// `onFallback(reason)` is called when Gemini was wanted but preview cards were
-// returned instead ('rate_limited' | 'unavailable').
-export async function generateFlashcards(topic, settings, { onFallback } = {}) {
+// Topic decks come only from Gemini. If it can't be used or fails, this throws
+// an error whose message says why and when to retry; nothing is invented.
+export async function generateFlashcards(topic, settings) {
   const opts = generationOptions(settings)
   const { count } = opts
-  const provider = liveProvider(settings)
+  if (liveProvider(settings) !== 'gemini') throw topicNeedsGemini(settings)
 
-  if (provider === 'gemini') {
-    try {
-      return (await geminiGenerate(buildUserPrompt(topic, count, opts))).slice(0, count)
-    } catch (err) {
-      if (!shouldFallBack(err)) throw err
-      console.warn('[AI] Gemini failed; using preview cards instead:', err?.message || err)
-      onFallback?.(fallbackReason(err))
-    }
+  try {
+    const cards = (await geminiGenerate(buildUserPrompt(topic, count, opts))).slice(0, count)
+    if (!cards.length) throw new Error('Gemini returned no cards.')
+    return cards
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err
+    // Busy / timed out / limit reached / offline already carry a clear message.
+    if (['BUSY', 'TIMEOUT', 'RATE_LIMITED', 'NETWORK'].includes(err?.code)) throw err
+    console.warn('[AI] Gemini failed to generate cards:', err?.message || err)
+    const e = new Error('Gemini couldn’t create cards for this topic right now. Please try again in a moment.')
+    e.code = 'UNAVAILABLE'
+    throw e
   }
+}
 
-  // Preview (offline) mode
-  await delay(900)
-  return mockGenerate(topic, count, opts)
+// Why a topic deck can't be generated right now (Gemini not usable).
+function topicNeedsGemini(settings) {
+  const status = getAiStatus()
+  const reason =
+    settings?.previewReason ||
+    (settings?.provider === 'demo' ? 'chosen' : status.configured === false ? 'unconfigured' : 'limited')
+  const alt = 'You can still make a deck from a PDF or your own text.'
+  let msg
+  let code = 'UNAVAILABLE'
+  if (reason === 'limited') {
+    const left = status.limitedUntil - Date.now()
+    msg = `Gemini’s limit is used up${left > 0 ? ` — it’s back in about ${aboutTime(left / 1000)}` : ''}. ${alt}`
+    code = 'RATE_LIMITED'
+  } else if (reason === 'unconfigured') {
+    msg = `AI generation isn’t available right now (Gemini isn’t set up on this server). ${alt}`
+  } else {
+    msg = `Topic decks need Gemini — switch to it in Settings. ${alt}`
+  }
+  const e = new Error(msg)
+  e.code = code
+  return e
 }
 
 // ---------------------------------------------------------------------------

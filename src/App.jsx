@@ -102,6 +102,7 @@ export default function App() {
   const [genProgress, setGenProgress] = useState('') // progress label during generation
   const [decksLoading, setDecksLoading] = useState(false) // cloud decks loading
   const [error, setError] = useState('')
+  const [retryTopic, setRetryTopic] = useState('') // topic to retry after a failed generation
   const [showSettings, setShowSettings] = useState(false)
   const [showAuth, setShowAuth] = useState(false)
   const [showAnalytics, setShowAnalytics] = useState(false)
@@ -227,10 +228,10 @@ export default function App() {
   async function handleGenerate(topic) {
     setLoading(true)
     setError('')
+    setRetryTopic('')
     setAiNotice(null)
     try {
-      const cards = await generateFlashcards(topic, aiSettings, { onFallback: setAiNotice })
-      if (!cards.length) throw new Error('No cards were generated. Try a different topic.')
+      const cards = await generateFlashcards(topic, aiSettings)
       await persistNewDeck({
         id: makeId(),
         topic,
@@ -241,6 +242,8 @@ export default function App() {
       return true
     } catch (err) {
       setError(err.message || 'Something went wrong while generating cards.')
+      // Offer a one-tap retry unless Gemini can't be used at all right now.
+      if (aiSettings.provider === 'gemini') setRetryTopic(topic)
       return false
     } finally {
       setLoading(false)
@@ -269,6 +272,7 @@ export default function App() {
   async function handleGenerateText(text, title) {
     setLoading(true)
     setError('')
+    setRetryTopic('')
     setGenProgress('')
     setAiNotice(null)
     try {
@@ -304,6 +308,7 @@ export default function App() {
   async function handleGeneratePdf(content, meta) {
     setLoading(true)
     setError('')
+    setRetryTopic('')
     setGenProgress('')
     setAiNotice(null)
     try {
@@ -647,6 +652,11 @@ export default function App() {
             <div className="banner error" role="alert">
               <AlertIcon />
               <span>{error}</span>
+              {retryTopic && !loading && (
+                <button type="button" className="banner-action" onClick={() => handleGenerate(retryTopic)}>
+                  Try again
+                </button>
+              )}
             </div>
           )}
 

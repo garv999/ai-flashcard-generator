@@ -103,7 +103,7 @@ export default function SettingsModal({ settings, onSave, onClose }) {
               Gemini (the default) generates real AI cards; its API key is configured on the server
               and never sent from your browser. Free use is limited to 20 AI requests per hour per
               visitor — after that the app switches to Demo automatically until the hour resets.
-              Demo is a preview mode that builds cards offline on your device.
+              Demo is a preview mode: it builds cards offline from your own PDFs and notes. Topic decks need Gemini.
             </p>
           </section>
 

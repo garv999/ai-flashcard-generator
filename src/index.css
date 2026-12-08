@@ -2124,6 +2124,25 @@ a {
   height: 15px;
 }
 
+.banner-action {
+  margin-left: auto;
+  flex-shrink: 0;
+  align-self: center;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease);
+}
+.banner-action:hover {
+  background: rgba(224, 82, 107, 0.12);
+}
+
 .banner svg {
   width: 18px;
   height: 18px;

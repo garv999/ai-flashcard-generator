@@ -58,7 +58,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173. It runs in **preview mode** with no API key or account.
+Open http://localhost:5173. No account is needed. Without an API key it runs in **preview mode**: decks from a PDF or pasted notes are built offline from your own text, and topic decks need Gemini.
 
 **Optional setup:** copy `.env.example` to `.env`, then:
 

@@ -352,7 +352,7 @@ export default function GeneratePanel({
           ) : (
             <>
               <SparklesIcon />
-              {isLive ? 'Generate with Gemini' : 'Generate preview deck'}
+              {isLive || tab === 'topic' ? 'Generate with Gemini' : 'Generate preview deck'}
             </>
           )}
         </button>
@@ -362,22 +362,22 @@ export default function GeneratePanel({
         <p className="topic-preview-note" role="note">
           {previewReason === 'limited' ? (
             <>
-              <strong>Free AI limit reached</strong> — preview cards are built offline on your
-              device until {limitResetText || 'the hour resets'}, then real AI cards come back
-              automatically.
+              <strong>Free AI limit reached</strong> — topic decks are back
+              {limitResetText ? ` at ${limitResetText}` : ' when the limit resets'}. PDF and text
+              decks are still built offline from your own material.
             </>
           ) : previewReason === 'unconfigured' ? (
             <>
-              <strong>Preview mode</strong> — AI generation isn&rsquo;t available right now, so
-              cards are built offline on your device.
+              <strong>AI generation isn&rsquo;t available right now.</strong> Topic decks need
+              Gemini; PDF and text decks are built offline from your own material.
             </>
           ) : (
             <>
-              <strong>Preview mode</strong> — cards are built offline on your device.{' '}
+              <strong>Preview mode</strong> — PDF and text decks are built offline from your own
+              material; topic decks need Gemini.{' '}
               <button type="button" className="topic-preview-link" onClick={onConnectGemini}>
                 Switch to Gemini
-              </button>{' '}
-              for real AI-generated cards.
+              </button>
             </>
           )}
         </p>
