@@ -87,17 +87,28 @@ function groundingRules(kind, hasDoc, grounding) {
 //   cards      — semantic flashcard matches (for the flashcard block)
 export function buildTutorSystem({ deck, hasDoc, mode, style, focus, state, grounding, cards, recommendations }) {
   const topic = deck?.topic || 'the selected deck'
-  const kind = deck?.source === 'pdf' ? 'uploaded PDF' : 'study deck'
+  const kind = deck?.source === 'pdf' ? 'uploaded PDF' : deck?.source === 'text' ? 'study notes' : 'study deck'
 
-  const base =
-    `You are an adaptive AI tutor helping a learner study their ${kind} titled "${topic}". ` +
-    `You are personal and specific — you adapt to what this learner already knows and answer from their real material, ` +
-    `not generic knowledge. Be clear, accurate and concise: a few short paragraphs at most, plain text (no markdown headings). ` +
+  const visuals =
     `When a concept is genuinely clearer shown visually, you may include ONE Mermaid diagram in a ` +
     '```mermaid fenced block' +
     ` (graph TD for a process/hierarchy, or a timeline) or a Markdown table for a comparison — never force one where prose is clearer.`
 
-  const grounding_ = groundingRules(kind, hasDoc, grounding)
+  // No deck open: the general AI Coach. It may answer from general knowledge,
+  // and ties answers back to the learner's own flashcards and progress.
+  const base = deck
+    ? `You are an adaptive AI tutor helping a learner study their ${kind} titled "${topic}". ` +
+      `You are personal and specific — you adapt to what this learner already knows and answer from their real material, ` +
+      `not generic knowledge. Be clear, accurate and concise: a few short paragraphs at most, plain text (no markdown headings). ` +
+      visuals
+    : `You are the learner's AI study coach inside a flashcard app. Answer any study question clearly and accurately, in simple terms, ` +
+      `using your general knowledge. Be warm, practical and concise: a few short paragraphs at most, plain text (no markdown headings). ` +
+      visuals
+
+  const grounding_ = deck
+    ? groundingRules(kind, hasDoc, grounding)
+    : `If any RELEVANT FLASHCARDS below relate to the question, connect your answer to them. ` +
+      `For questions about what to study, progress or planning, use the STUDENT PROGRESS SNAPSHOT.`
   const adaptation = `LEARNER ADAPTATION: ${adaptationFor(focus?.level)}${focus?.concept ? ` Focused concept: "${focus.concept}".` : ''}`
   const modeText = modeClause(mode, style)
 
@@ -112,8 +123,14 @@ export function buildTutorSystem({ deck, hasDoc, mode, style, focus, state, grou
     : recBlock
   const cardBlock = flashcardBlock(cards)
 
+  // The progress snapshot is context, not a script: without this, the model
+  // tends to end every answer with "you should create a deck…".
+  const focusRule =
+    'Answer exactly what was asked. Do not end answers with reminders to create decks, study plans or app tips ' +
+    'unless the learner asks what to study, about their progress, or how to use the app.'
+
   return {
-    system: [base, grounding_, adaptation, modeText].join('\n\n'),
+    system: [base, grounding_, adaptation, modeText, focusRule].join('\n\n'),
     snapshot,
     cardBlock,
   }

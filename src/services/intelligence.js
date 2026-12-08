@@ -134,7 +134,7 @@ function analyzeInteractions(chats, byId) {
     const questions = msgs.filter((m) => m?.role === 'user' && m.text)
     if (!questions.length) continue
     totalQuestions += questions.length
-    perDeck.push({ deckId, topic: byId.get(deckId)?.topic || 'a deck', count: questions.length })
+    if (byId.has(deckId)) perDeck.push({ deckId, topic: byId.get(deckId).topic, count: questions.length })
     for (const q of questions) {
       for (const w of new Set(tokenize(q.text))) termCounts.set(w, (termCounts.get(w) || 0) + 1)
     }

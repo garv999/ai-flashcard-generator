@@ -1,68 +1,98 @@
-# AI Flashcard Generator
+<div align="center">
 
-**Turn any topic or PDF into a study deck — then let AI help you actually remember it.**
+# AI Flashcards
 
-Generate flashcards with Google Gemini, drill them with spaced repetition, and let
-an on-device ML model predict what you're about to forget and tell you what to
-review next. Start instantly in the browser, no account required.
+### Learn anything, remember everything.
 
-### ▶ [**Live Demo**](https://ai-flashcard-generator-six.vercel.app/)
+Turn any topic or PDF into flashcards in seconds, then let AI help you actually remember them.
 
+**[▶ Try the live demo](https://ai-flashcard-generator-six.vercel.app/)** · no sign-up needed
+
+[![CI](https://github.com/garv999/ai-flashcard-generator/actions/workflows/ci.yml/badge.svg)](https://github.com/garv999/ai-flashcard-generator/actions/workflows/ci.yml)
 ![React](https://img.shields.io/badge/React-18-61dafb?logo=react&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-5-646cff?logo=vite&logoColor=white)
 ![Gemini](https://img.shields.io/badge/Google-Gemini-4285F4?logo=google&logoColor=white)
 ![Firebase](https://img.shields.io/badge/Firebase-Auth%20%2B%20Firestore-ffca28?logo=firebase&logoColor=black)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
-![AI Flashcard Generator landing page with 3D study dashboard](docs/screenshots/landing.png)
+<img src="docs/screenshots/landing%20page.png" alt="AI Flashcards landing page with a 3D iPhone showing a flashcard" width="100%" />
 
-![Study Analytics dashboard showing reviews, accuracy, streak, mastery distribution, and activity heatmap](docs/screenshots/analytics.png)
-
----
-
-## Highlights
-
-- **Gemini-powered generation** — turn a topic or an uploaded PDF (text extracted in-browser) into a full deck of flashcards in seconds.
-- **RAG study tutor** — a per-deck AI coach that answers from *your own* PDFs and cites the exact page and section it used.
-- **On-device forgetting model** — a from-scratch logistic-regression model predicts each card's forgetting risk and ranks what to study next; your review data never leaves the browser.
-- **Spaced repetition + adaptive exams** — SM-2 scheduling (`Again / Hard / Good / Easy`) plus exams that target your weakest cards.
-- **Analytics** — streaks, retention, mastery, and an activity heatmap.
-- **Cloud sync** — sign in with Google or email to sync decks and progress via Firebase / Firestore.
+</div>
 
 ---
 
-## Tech Stack
+## ✨ What it does
 
-React 18 · Vite 5 · Firebase (Auth + Firestore) · Google Gemini via a serverless proxy that keeps the API key server-side · RAG with Gemini embeddings and cosine-similarity retrieval · client-side ML (logistic regression) · pdf.js · Mermaid · React Three Fiber · plain-CSS design system
+- **📄 Topic or PDF → deck in seconds.** Type a topic, upload a PDF or paste notes. Google Gemini writes the cards, and you choose the count, the difficulty and the style (Q&A or fill-in-the-blank).
+- **🤖 AI Coach.** Chat with a study coach that explains, quizzes you and gives hints. Inside a deck it answers from *your own* material and cites the page it used. It can also draw diagrams and tables.
+- **🧠 Knows what you're about to forget.** A logistic-regression model runs entirely in your browser, predicts each card's forgetting risk and tells you what to review next.
+- **🔁 Spaced repetition that works.** SM-2 scheduling (`Again · Hard · Good · Easy`), plus quizzes and adaptive exams that target your weakest cards.
+- **📊 Progress you can see.** Streaks, accuracy, mastery levels and an activity heatmap.
+- **🔍 Search by meaning.** Semantic search finds cards by what they mean, not just the words they contain.
+- **☁️ No account needed.** Start instantly as a guest, with everything saved on your device. Sign in with Google or email to sync across devices.
+
+<img src="docs/screenshots/dashboard.png" alt="Study dashboard with decks, mastery, daily goal, streak and the AI Coach" width="100%" />
 
 ---
 
-## Getting Started
+## 🛠 Built with
+
+| | |
+|---|---|
+| **Frontend** | React 18, Vite 5, plain-CSS design system, light & dark themes |
+| **3D & motion** | three.js, React Three Fiber, GSAP, Lenis |
+| **AI** | Google Gemini via a serverless proxy, so the API key never reaches the browser |
+| **RAG** | Gemini embeddings and cosine-similarity retrieval over your PDFs |
+| **ML** | Logistic regression written from scratch, running on the device |
+| **Data** | Firebase Auth + Firestore, with localStorage for guests |
+| **Quality** | 100+ unit tests (Vitest), with CI on every push |
+
+---
+
+## 🚀 Run it locally
 
 ```bash
+git clone https://github.com/garv999/ai-flashcard-generator.git
+cd ai-flashcard-generator
 npm install
 npm run dev
 ```
 
-Opens in Demo mode (http://localhost:5173) — no key or account needed.
+Open http://localhost:5173. It runs in **preview mode** with no API key or account.
 
-- **Real AI (optional):** copy `.env.example` → `.env`, set `GEMINI_API_KEY` (no `VITE_` prefix), then pick Gemini in Settings. Requests are proxied through `api/ai.js`, so the key never reaches the browser.
-- **Cloud sync (optional):** set `VITE_FIREBASE_*` in `.env` and deploy `firestore.rules`.
+**Optional setup:** copy `.env.example` to `.env`, then:
+
+- **Real AI:** set `GEMINI_API_KEY`, without a `VITE_` prefix so it stays on the server.
+- **Cloud sync:** fill in the `VITE_FIREBASE_*` values and deploy `firestore.rules`.
+
+```bash
+npm test         # run the test suite
+npm run build    # production build
+```
 
 ---
 
-## Project Structure
+## 📁 Project structure
 
 ```
+api/ai.js            Serverless AI proxy: holds the key, rate limits, streams answers
 src/
-├── App.jsx          # State + orchestration
-├── components/       # Study, quiz, tutor chat, dashboards, hero
-├── services/         # SRS, quiz, analytics, RAG, ML, recommender, AI
-api/ai.js             # Serverless AI proxy (keeps keys server-side)
+├── components/      Dashboard, study modes, AI Coach chat, 3D hero
+└── services/
+    ├── srs.js       Spaced-repetition scheduling
+    ├── ml/          On-device forgetting-risk model
+    ├── recommend/   "What to study next" engine
+    ├── tutor/       AI Coach prompts, intent and offline answers
+    ├── exam/        Adaptive exam generation and grading
+    └── …            RAG, embeddings, analytics, PDF parsing
 ```
 
 ---
 
-## License
+<div align="center">
 
-MIT — see [LICENSE](LICENSE).
+MIT License · Made by [Garv Agarwal](https://github.com/garv999)
+
+If you find it useful, a ⭐ helps others discover it.
+
+</div>

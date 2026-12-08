@@ -56,3 +56,27 @@ describe('tutor/askTutor orchestration (demo, offline)', () => {
     await expect(askTutor({ question: '   ', mode: 'AUTO', deck: sets[0], sets, settings: demo })).rejects.toThrow()
   })
 })
+
+describe('tutor/general AI Coach (no deck open)', () => {
+  it('uses a general-knowledge coach prompt instead of a deck-bound one', async () => {
+    const { buildTutorSystem } = await import('./prompt.js')
+    const general = buildTutorSystem({ deck: null, hasDoc: false, mode: 'EXPLAIN', style: 'explain' })
+    expect(general.system).toMatch(/AI study coach/)
+    expect(general.system).toMatch(/general knowledge/)
+    expect(general.system).not.toMatch(/the selected deck/)
+    const deckBound = buildTutorSystem({ deck: { topic: 'Cells', cards: [] }, hasDoc: false, mode: 'EXPLAIN', style: 'explain' })
+    expect(deckBound.system).toMatch(/study deck titled "Cells"/)
+  })
+
+  it('offline, with nothing relevant in the cards, says honestly that it is in preview mode', async () => {
+    const r = await askTutor({ question: 'Explain the bias-variance tradeoff', mode: 'AUTO', deck: null, sets: [], settings: demo })
+    expect(r.text).toMatch(/preview mode/)
+    expect(r.text).toMatch(/bias-variance tradeoff/)
+  })
+
+  it('offline, still answers "what should I study?" from progress', async () => {
+    const r = await askTutor({ question: 'What should I study next?', mode: 'AUTO', deck: null, sets: [], settings: demo })
+    expect(r.mode).toBe('RECOMMEND')
+    expect(r.text).not.toMatch(/preview mode/)
+  })
+})

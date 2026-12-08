@@ -7,7 +7,28 @@ import {
   SearchIcon,
   CloseIcon,
   SparklesIcon,
+  SunIcon,
+  MoonIcon,
 } from './Icons.jsx'
+import { toggleTheme } from '../utils/storage.js'
+
+// Light/dark switch. The icon shown is chosen in CSS from <html data-theme>, so
+// every toggle on the page (hero nav + workspace header) stays in sync without
+// shared React state.
+export function ThemeToggle({ className = '' }) {
+  return (
+    <button
+      type="button"
+      className={`theme-toggle ${className}`.trim()}
+      onClick={() => toggleTheme()}
+      aria-label="Switch between light and dark theme"
+      title="Switch theme"
+    >
+      <SunIcon className="theme-icon-sun" />
+      <MoonIcon className="theme-icon-moon" />
+    </button>
+  )
+}
 
 // Top bar, composed to match the design reference: a real search field on the
 // left, a small cluster of controls on the right (provider/settings, insights,
@@ -70,6 +91,8 @@ export default function Header({
       </div>
 
       <div className="header-actions">
+        <ThemeToggle />
+
         <button
           className="settings-btn"
           onClick={onOpenSettings}

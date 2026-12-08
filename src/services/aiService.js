@@ -2,15 +2,20 @@
 //
 // generateFlashcards() returns an array of { question, answer } objects.
 // It supports two modes, chosen via the `provider` setting:
+//   - 'gemini' : Google Gemini (gemini-3.6-flash) via generateContent. Default.
 //   - 'demo'   : a built-in mock generator. No API key, works offline.
-//   - 'gemini' : Google Gemini (gemini-3.6-flash) via generateContent.
+//
+// Gemini is used whenever it's usable: the server has a key and the visitor is
+// within the hourly limit (see geminiUsable in aiProxy.js). If it isn't — or a
+// Gemini call fails — the app falls back to the offline preview generator, so
+// a visitor always gets cards.
 //
 // The Gemini path goes through our own server-side proxy (`/api/ai`, see
 // src/services/aiProxy.js + api/ai.js): the browser sends only the request body,
 // and the key is injected server-side from GEMINI_API_KEY. No provider key is
 // ever present in the client bundle, localStorage, or outbound browser requests.
 
-import { callProvider, streamProvider } from './aiProxy.js'
+import { callProvider, streamProvider, geminiUsable } from './aiProxy.js'
 import { retrieveForDeck } from './retrieval.js'
 import { coachContextText, coachReply, isCoachingQuestion } from './coach.js'
 import { maybeVisual } from './diagrams.js'
@@ -18,23 +23,58 @@ import { maybeVisual } from './diagrams.js'
 const SYSTEM_PROMPT =
   'You are a helpful study assistant that writes concise, accurate flashcards.'
 
-function buildUserPrompt(topic, count) {
+// ---------------------------------------------------------------------------
+// Generation options — card count, difficulty and card style
+// ---------------------------------------------------------------------------
+export const DIFFICULTIES = ['beginner', 'intermediate', 'advanced']
+export const CARD_STYLES = ['qa', 'definitions', 'cloze']
+export const MIN_CARDS = 5
+export const MAX_CARDS = 20
+
+const DIFFICULTY_GUIDE = {
+  beginner:
+    'Pitch every card at a beginner: plain language, core definitions and basic facts; explain any jargon.',
+  intermediate:
+    'Pitch the cards at an intermediate learner: mix core facts with how/why questions and links between ideas.',
+  advanced:
+    'Pitch the cards at an advanced learner: focus on mechanisms, nuance, trade-offs, edge cases and application; skip trivial definitions.',
+}
+
+const STYLE_GUIDE = {
+  qa: 'Each card is a clear question ("question") with a concise answer of 1-3 sentences ("answer").',
+  definitions:
+    'Each card is a definition card: "question" is a single key term or concept name (no question mark) and "answer" is its precise definition in 1-2 sentences.',
+  cloze:
+    'Each card is fill-in-the-blank: "question" is one factual sentence with exactly one key term replaced by "_____", and "answer" is only the missing term (1-4 words).',
+}
+
+// Normalise the generation options from settings (safe defaults, clamped).
+export function generationOptions(settings) {
+  const count = Math.min(Math.max(Number(settings?.cardCount) || 10, 1), MAX_CARDS)
+  const difficulty = DIFFICULTIES.includes(settings?.difficulty) ? settings.difficulty : 'intermediate'
+  const style = CARD_STYLES.includes(settings?.cardStyle) ? settings.cardStyle : 'qa'
+  return { count, difficulty, style }
+}
+
+function formatRules({ difficulty = 'intermediate', style = 'qa' } = {}) {
   return (
-    `Create exactly ${count} study flashcards about the topic: "${topic}".\n` +
+    `${DIFFICULTY_GUIDE[difficulty] || DIFFICULTY_GUIDE.intermediate}\n` +
+    `${STYLE_GUIDE[style] || STYLE_GUIDE.qa}\n` +
     `Return ONLY a JSON array, with no markdown fences or commentary. ` +
-    `Each element must be an object with exactly two string fields: ` +
-    `"question" and "answer". Keep each answer to 1-3 sentences.`
+    `Each element must be an object with exactly two string fields: "question" and "answer".`
   )
 }
 
-// Prompt for generating cards from a passage of source material (e.g. a PDF).
-function buildContentPrompt(content, count) {
+export function buildUserPrompt(topic, count, opts = {}) {
+  return `Create exactly ${count} study flashcards about the topic: "${topic}".\n${formatRules(opts)}`
+}
+
+// Prompt for generating cards from a passage of source material (a PDF or
+// pasted notes).
+export function buildContentPrompt(content, count, opts = {}) {
   return (
     `Using ONLY the study material below, create up to ${count} flashcards that ` +
-    `capture its most important facts, definitions, and concepts.\n` +
-    `Return ONLY a JSON array, with no markdown fences or commentary. ` +
-    `Each element must be an object with exactly two string fields: ` +
-    `"question" and "answer". Keep each answer to 1-3 sentences.\n\n` +
+    `capture its most important facts, definitions, and concepts.\n${formatRules(opts)}\n\n` +
     `STUDY MATERIAL:\n"""\n${content}\n"""`
   )
 }
@@ -99,53 +139,153 @@ function extractCards(text) {
 // ---------------------------------------------------------------------------
 // Demo / mock generator
 // ---------------------------------------------------------------------------
-function mockGenerate(topic, count) {
+// Preview cards for a topic, shaped by difficulty and card style.
+function mockGenerate(topic, count, { difficulty = 'intermediate', style = 'qa' } = {}) {
   const t = topic.trim()
-  const templates = [
-    { q: `What is ${t} in simple terms?`, a: `${cap(t)} is a key concept; in short, it refers to the core idea and the problems it helps solve.` },
-    { q: `Why is ${t} important?`, a: `${cap(t)} matters because it underpins related ideas and has practical, real-world applications.` },
-    { q: `What are the main components of ${t}?`, a: `The main parts of ${t} work together as a system, each handling a distinct responsibility.` },
-    { q: `Give a real-world example of ${t}.`, a: `A common example of ${t} appears in everyday tools and workflows that rely on it.` },
-    { q: `What is a common misconception about ${t}?`, a: `People often oversimplify ${t}; the reality involves more nuance and important edge cases.` },
-    { q: `How does ${t} relate to other concepts?`, a: `${cap(t)} connects to neighbouring topics, often serving as a foundation or a building block.` },
-    { q: `What are the benefits of ${t}?`, a: `Key benefits of ${t} include efficiency, clarity, and broader applicability across use cases.` },
-    { q: `What are the limitations of ${t}?`, a: `${cap(t)} has trade-offs and constraints that you should weigh before applying it.` },
-    { q: `What is the history or origin of ${t}?`, a: `${cap(t)} evolved over time, shaped by earlier ideas and the needs that motivated it.` },
-    { q: `How would you summarise ${t} in one sentence?`, a: `${cap(t)} is best summarised as a focused idea with clear purpose and practical value.` },
-    { q: `What is a good first step to learn ${t}?`, a: `Start with the fundamentals of ${t}, then practise with small, concrete examples.` },
-    { q: `What questions should you ask about ${t}?`, a: `Ask what problem ${t} solves, how it works, and where it is most useful.` },
-  ]
+  const T = cap(t)
+  const level = {
+    beginner: [
+      { q: `What is ${t} in simple terms?`, a: `${T} is a key concept; in short, it refers to the core idea and the problems it helps solve.` },
+      { q: `Why is ${t} important?`, a: `${T} matters because it underpins related ideas and has practical, real-world applications.` },
+      { q: `Give a real-world example of ${t}.`, a: `A common example of ${t} appears in everyday tools and workflows that rely on it.` },
+      { q: `What are the benefits of ${t}?`, a: `Key benefits of ${t} include efficiency, clarity, and broader applicability across use cases.` },
+      { q: `What is a good first step to learn ${t}?`, a: `Start with the fundamentals of ${t}, then practise with small, concrete examples.` },
+      { q: `How would you summarise ${t} in one sentence?`, a: `${T} is best summarised as a focused idea with clear purpose and practical value.` },
+      { q: `What everyday words describe ${t}?`, a: `Think of ${t} as a practical toolkit: a set of ideas that makes a common task simpler.` },
+    ],
+    intermediate: [
+      { q: `What are the main components of ${t}?`, a: `The main parts of ${t} work together as a system, each handling a distinct responsibility.` },
+      { q: `How does ${t} relate to other concepts?`, a: `${T} connects to neighbouring topics, often serving as a foundation or a building block.` },
+      { q: `What is a common misconception about ${t}?`, a: `People often oversimplify ${t}; the reality involves more nuance and important edge cases.` },
+      { q: `What are the limitations of ${t}?`, a: `${T} has trade-offs and constraints that you should weigh before applying it.` },
+      { q: `What is the history or origin of ${t}?`, a: `${T} evolved over time, shaped by earlier ideas and the needs that motivated it.` },
+      { q: `What questions should you ask about ${t}?`, a: `Ask what problem ${t} solves, how it works, and where it is most useful.` },
+      { q: `How does ${t} work step by step?`, a: `${T} starts from a clear input, applies its core rules in order, and produces a predictable result.` },
+    ],
+    advanced: [
+      { q: `What trade-offs does ${t} force you to make?`, a: `${T} usually trades simplicity against flexibility; the right balance depends on scale and constraints.` },
+      { q: `When should you avoid using ${t}?`, a: `Avoid ${t} when its overhead outweighs its benefits, or when a simpler approach covers the edge cases.` },
+      { q: `Which edge cases break a naive understanding of ${t}?`, a: `Boundary conditions, unusual inputs and interactions with other systems expose the limits of ${t}.` },
+      { q: `How would you explain the mechanism behind ${t} to an expert?`, a: `At its core, ${t} relies on a small set of rules whose interaction produces its observable behaviour.` },
+      { q: `How does ${t} compare with its main alternatives?`, a: `Compared with alternatives, ${t} is stronger in some scenarios and weaker in others; context decides.` },
+      { q: `What open problems or debates surround ${t}?`, a: `Experts still debate how far ${t} generalises and how best to measure its real-world impact.` },
+      { q: `How would you apply ${t} to a new, unfamiliar problem?`, a: `Map the problem onto the core principles of ${t}, test the assumptions, then adapt the details.` },
+    ],
+  }
+  // The chosen level first, then the others, so any count up to 20 is covered.
+  const order = [difficulty, ...DIFFICULTIES.filter((d) => d !== difficulty)]
+  const pool = order.flatMap((d) => level[d] || [])
+  const picks = pool.slice(0, count)
 
-  return templates.slice(0, count).map(({ q, a }) => ({ question: q, answer: a }))
+  if (style === 'definitions') {
+    const terms = [t, `the core principle of ${t}`, `a key component of ${t}`, `a common use of ${t}`, `a limitation of ${t}`]
+    return picks.map((p, i) => ({
+      question: cap(i < terms.length ? terms[i] : `${t} — concept ${i + 1}`),
+      answer: p.a,
+    }))
+  }
+  if (style === 'cloze') return picks.map((p) => toCloze(p.a, t))
+  return picks.map(({ q, a }) => ({ question: q, answer: a }))
 }
 
 function cap(s) {
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : s
 }
 
-// Content-aware demo generator: builds believable cards from extracted text
-// by pulling out meaningful sentences. No API key required.
-function mockGenerateFromContent(content, count) {
-  const sentences = (content || '')
-    .replace(/\s+/g, ' ')
-    .split(/(?<=[.!?])\s+/)
+// Turn a sentence into a fill-in-the-blank card: blank out its longest word that
+// isn't part of the topic itself.
+function toCloze(sentence, avoid = '') {
+  const avoidSet = new Set(String(avoid).toLowerCase().match(/[a-z0-9]+/g) || [])
+  const words = sentence.match(/[A-Za-z][A-Za-z-]{3,}/g) || []
+  const target = words
+    .filter((w) => !avoidSet.has(w.toLowerCase()))
+    .sort((a, b) => b.length - a.length)[0]
+  if (!target) return { question: `${sentence} (fill in the key idea)`, answer: sentence }
+  return { question: sentence.replace(target, '_____'), answer: target }
+}
+
+// Split source text into sentences. A short line with no end punctuation that
+// is followed by a capitalised line is a heading, not part of the next sentence
+// (wrapped PDF lines continue in lower case, so they're still joined).
+function splitSentences(content) {
+  const lines = String(content || '').split(/\n/)
+  let text = ''
+  lines.forEach((raw, i) => {
+    const line = raw.trim()
+    if (!line) {
+      text += '\n'
+      return
+    }
+    const next = (lines[i + 1] || '').trim()
+    const heading = line.length <= 60 && !/[.!?:;,]$/.test(line) && /^[A-Z0-9]/.test(next)
+    text += heading ? `${line}\n` : `${line} `
+  })
+  return text
+    .split(/\n+/)
+    .flatMap((para) => para.replace(/\s+/g, ' ').split(/(?<=[.!?])\s+/))
     .map((s) => s.trim())
-    .filter((s) => s.length >= 40 && s.length <= 320)
+}
+
+// Content-aware preview generator: builds believable cards from extracted text
+// by pulling out meaningful sentences. No API key required.
+function mockGenerateFromContent(content, count, { difficulty = 'intermediate', style = 'qa' } = {}) {
+  let sentences = splitSentences(content).filter((s) => s.length >= 40 && s.length <= 320)
 
   if (!sentences.length) {
-    return mockGenerate('this document', count)
+    return mockGenerate('this material', count, { difficulty, style })
+  }
+
+  // Beginners get the shorter, simpler sentences; advanced the denser ones.
+  if (difficulty !== 'intermediate') {
+    const keep = Math.max(count, Math.ceil(sentences.length * 0.6))
+    const byLen = [...sentences].sort((a, b) => (difficulty === 'beginner' ? a.length - b.length : b.length - a.length))
+    const chosen = new Set(byLen.slice(0, keep))
+    sentences = sentences.filter((s) => chosen.has(s)) // keep document order
   }
 
   // Spread picks across the whole passage rather than just the start.
   const step = Math.max(1, Math.floor(sentences.length / count))
   const cards = []
   for (let i = 0; i < sentences.length && cards.length < count; i += step) {
-    const sentence = sentences[i]
+    const sentence = sentences[i].endsWith('.') ? sentences[i] : `${sentences[i]}.`
+    if (style === 'cloze') {
+      cards.push(toCloze(sentence))
+      continue
+    }
+    if (style === 'definitions') {
+      const m = sentence.match(/^(.{3,60}?)\s+(?:is|are|refers to|means|describes)\s+(.+)$/i)
+      if (m) {
+        cards.push({ question: cap(m[1].replace(/^(the|a|an)\s+/i, '').trim()), answer: cap(m[2]) })
+        continue
+      }
+    }
     const topicWords = sentence.split(' ').slice(0, 6).join(' ').replace(/[",]$/, '')
     cards.push({
-      question: `According to the material, what is noted about “${topicWords}…”?`,
-      answer: sentence.endsWith('.') ? sentence : `${sentence}.`,
+      question:
+        style === 'definitions'
+          ? `Explain: “${topicWords}…”`
+          : `According to the material, what is noted about “${topicWords}…”?`,
+      answer: sentence,
     })
+  }
+
+  // Short text: top up with a second card type per sentence (a fill-in-the-blank
+  // for Q&A/definition decks, a recall question for fill-in-the-blank decks) so
+  // the deck still reaches the requested size where the text allows.
+  const seen = new Set(cards.map((c) => c.question))
+  for (let i = 0; i < sentences.length && cards.length < count; i++) {
+    const sentence = sentences[i].endsWith('.') ? sentences[i] : `${sentences[i]}.`
+    const extra =
+      style === 'cloze'
+        ? {
+            question: `According to the material, what is noted about “${sentence.split(' ').slice(0, 6).join(' ').replace(/[",]$/, '')}…”?`,
+            answer: sentence,
+          }
+        : toCloze(sentence)
+    if (!seen.has(extra.question)) {
+      seen.add(extra.question)
+      cards.push(extra)
+    }
   }
   return cards
 }
@@ -240,19 +380,48 @@ async function geminiGenerate(userPrompt, maxTokens = 4096) {
 }
 
 // ---------------------------------------------------------------------------
+// Provider resolution + fallback
+// ---------------------------------------------------------------------------
+
+// The provider to actually use for this call: Gemini when it's selected and
+// usable right now, otherwise the offline preview ('demo').
+export function liveProvider(settings) {
+  return settings?.provider === 'gemini' && geminiUsable() ? 'gemini' : 'demo'
+}
+
+// A Gemini failure falls back to the preview generator — except a deliberate
+// cancel, which must stay a cancel.
+function shouldFallBack(err) {
+  return err?.name !== 'AbortError'
+}
+
+function fallbackReason(err) {
+  return err?.code === 'RATE_LIMITED' ? 'rate_limited' : 'unavailable'
+}
+
+// ---------------------------------------------------------------------------
 // Public entry point
 // ---------------------------------------------------------------------------
-export async function generateFlashcards(topic, settings) {
-  const count = Math.min(Math.max(Number(settings.cardCount) || 10, 1), 20)
-  const provider = settings.provider || 'demo'
+// `onFallback(reason)` is called when Gemini was wanted but preview cards were
+// returned instead ('rate_limited' | 'unavailable').
+export async function generateFlashcards(topic, settings, { onFallback } = {}) {
+  const opts = generationOptions(settings)
+  const { count } = opts
+  const provider = liveProvider(settings)
 
   if (provider === 'gemini') {
-    return geminiGenerate(buildUserPrompt(topic, count))
+    try {
+      return (await geminiGenerate(buildUserPrompt(topic, count, opts))).slice(0, count)
+    } catch (err) {
+      if (!shouldFallBack(err)) throw err
+      console.warn('[AI] Gemini failed; using preview cards instead:', err?.message || err)
+      onFallback?.(fallbackReason(err))
+    }
   }
 
-  // Demo mode
+  // Preview (offline) mode
   await delay(900)
-  return mockGenerate(topic, count)
+  return mockGenerate(topic, count, opts)
 }
 
 // ---------------------------------------------------------------------------
@@ -276,7 +445,7 @@ const MAX_CONTEXT_CARDS = 40 // cards included as source material
 // source (topic decks, or a PDF whose index isn't available).
 function buildAssistantSystem(deck, hasDoc, hasCoach) {
   const topic = deck?.topic || 'the selected deck'
-  const kind = deck?.source === 'pdf' ? 'uploaded PDF' : 'study deck'
+  const kind = deck?.source === 'pdf' ? 'uploaded PDF' : deck?.source === 'text' ? 'study notes' : 'study deck'
   const sourceGuidance = hasDoc
     ? `Answer primarily from the SOURCE EXCERPTS below — the most relevant passages retrieved from the full ${kind} for this question. ` +
       `Treat them as your source of truth, and use the FLASHCARDS only as supplementary context. `
@@ -324,15 +493,36 @@ function deckContext(deck, max = MAX_CONTEXT_CARDS) {
   return cards.map((c, i) => `${i + 1}. Q: ${c.question}\n   A: ${c.answer}`).join('\n')
 }
 
+// Chat replies use a low thinking level (fewer billed thinking tokens for short
+// study answers). Measured: it does not shorten Gemini's wait before the first
+// token, which is dominated by upstream load. Card generation (geminiGenerate)
+// keeps the default level, since accuracy matters more there.
+const CHAT_THINKING = { thinkingLevel: 'low' }
+
+// Give up on a chat reply if Gemini hasn't started answering by then (it can
+// stall for minutes when overloaded) and tell the learner to retry.
+export const CHAT_FIRST_TOKEN_TIMEOUT_MS = 45000
+
+// Gemini overloaded, too slow, or out of quota: tell the learner (with when to
+// retry) rather than quietly swapping in an offline preview answer. Once a
+// limit is hit, later messages go to the preview tutor until it resets.
+function tellLearner(err) {
+  return err?.code === 'BUSY' || err?.code === 'TIMEOUT' || err?.code === 'RATE_LIMITED'
+}
+
 async function geminiChat(system, msgs, { signal, onToken } = {}) {
   const body = {
     model: GEMINI_MODEL,
     systemInstruction: { parts: [{ text: system }] },
     contents: toGeminiContents(msgs),
-    generationConfig: { temperature: 0.5, maxOutputTokens: 2048 },
+    generationConfig: { temperature: 0.5, maxOutputTokens: 2048, thinkingConfig: CHAT_THINKING },
   }
   if (onToken) {
-    const text = await streamProvider('gemini', 'chat', body, { signal, onToken })
+    const text = await streamProvider('gemini', 'chat', body, {
+      signal,
+      onToken,
+      firstTokenTimeoutMs: CHAT_FIRST_TOKEN_TIMEOUT_MS,
+    })
     if (!text.trim()) throw new Error('Empty response from Gemini.')
     return text.trim()
   }
@@ -517,7 +707,7 @@ function buildSources(retrieved, question, deck) {
 export async function answerAssistant({ question, deck, history = [], settings, user, coach, signal, onToken }) {
   const q = String(question || '').trim()
   if (!q) throw new Error('Ask a question to get started.')
-  const provider = settings?.provider || 'demo'
+  const provider = liveProvider(settings)
 
   // 1. Retrieve the most relevant passages from the FULL document via the shared
   //    RAG layer. The query is enriched with recent context so follow-up
@@ -554,10 +744,24 @@ export async function answerAssistant({ question, deck, history = [], settings, 
   const sources = buildSources(retrieved, q, deck)
   const grounded = !!retrieved // answer is grounded in the uploaded document
 
-  let text
+  let text = null
   if (provider === 'gemini') {
-    text = await geminiChat(system, msgs, { signal, onToken })
-  } else {
+    // If Gemini fails before any text has streamed, answer offline instead.
+    let streamed = false
+    const tap = onToken
+      ? (t) => {
+          streamed = true
+          onToken(t)
+        }
+      : undefined
+    try {
+      text = await geminiChat(system, msgs, { signal, onToken: tap })
+    } catch (err) {
+      if (!shouldFallBack(err) || streamed || tellLearner(err)) throw err
+      console.warn('[AI] Gemini failed; answering offline instead:', err?.message || err)
+    }
+  }
+  if (text === null) {
     // Demo mode — offline. Coaching questions are answered from the progress
     // briefing; questions that call for a visual get a generated diagram / table;
     // everything else falls back to retrieved passages / flashcards. The finished
@@ -583,9 +787,24 @@ export async function answerAssistant({ question, deck, history = [], settings, 
 // then supplies its own deterministic offline answer. Mirrors the provider
 // dispatch inside answerAssistant, including Anthropic's user-first requirement.
 export async function runChat({ system, messages, settings, signal, onToken } = {}) {
-  const provider = settings?.provider || 'demo'
-  if (provider === 'gemini') return geminiChat(system, messages, { signal, onToken })
-  return null // Demo mode — offline, no provider to call.
+  if (liveProvider(settings) !== 'gemini') return null // offline — caller answers itself
+  let streamed = false
+  try {
+    return await geminiChat(system, messages, {
+      signal,
+      onToken: onToken
+        ? (t) => {
+            streamed = true
+            onToken(t)
+          }
+        : undefined,
+    })
+  } catch (err) {
+    // Nothing shown yet → let the caller give its offline answer instead.
+    if (!shouldFallBack(err) || streamed || tellLearner(err)) throw err
+    console.warn('[AI] Gemini failed; answering offline instead:', err?.message || err)
+    return null
+  }
 }
 
 // Exposed so the tutor reuses identical citation, retrieval-query and streaming
@@ -708,7 +927,7 @@ function parseDistractors(text, cards) {
 // `{ [cardIndex]: string[] }`, or null when unavailable for any reason — the
 // caller treats null as "use the card-based pool", i.e. the original behaviour.
 export async function generateQuizDistractors({ deck, settings, signal } = {}) {
-  const provider = settings?.provider || 'demo'
+  const provider = liveProvider(settings)
   const cards = (deck?.cards || []).slice(0, MAX_DISTRACTOR_CARDS)
   // Demo mode has no provider to ask, so there is nothing to enrich with.
   if (provider !== 'gemini') return null
@@ -741,27 +960,45 @@ export async function generateQuizDistractors({ deck, settings, signal } = {}) {
 // Large content is chunked to stay under token limits, and the cards from every
 // chunk are merged (and de-duplicated) into a single list.
 // onProgress({ current, total }) reports which chunk is being processed.
-export async function generateFlashcardsFromContent(content, settings, { onProgress } = {}) {
-  const perChunk = Math.min(Math.max(Number(settings.cardCount) || 10, 1), 20)
-  const provider = settings.provider || 'demo'
+// `total` (pasted text) caps the whole deck at that many cards, spread across
+// sections; without it (PDFs) each section yields up to `cardCount` cards.
+// `sourceLabel` names the source in error messages ('PDF' | 'text').
+export async function generateFlashcardsFromContent(
+  content,
+  settings,
+  { onProgress, onFallback, total, sourceLabel = 'PDF' } = {},
+) {
+  const opts = generationOptions(settings)
+  let provider = liveProvider(settings)
+  const what = sourceLabel === 'PDF' ? 'The PDF did not' : 'The text does not'
 
   if ((content || '').trim().length < 30) {
-    throw new Error('The PDF did not contain enough readable text to generate flashcards.')
+    throw new Error(`${what} contain enough readable text to generate flashcards.`)
   }
 
   const chunks = chunkText(content)
+  const perChunk = total ? Math.max(3, Math.ceil(total / chunks.length)) : opts.count
   const merged = []
   const seen = new Set()
 
   for (let i = 0; i < chunks.length; i++) {
     if (onProgress) onProgress({ current: i + 1, total: chunks.length })
 
-    let cards
+    let cards = null
     if (provider === 'gemini') {
-      cards = await geminiGenerate(buildContentPrompt(chunks[i], perChunk))
-    } else {
+      try {
+        cards = await geminiGenerate(buildContentPrompt(chunks[i], perChunk, opts))
+      } catch (err) {
+        if (!shouldFallBack(err)) throw err
+        // Keep the Gemini cards made so far; build the rest offline.
+        console.warn('[AI] Gemini failed; building the remaining sections offline:', err?.message || err)
+        onFallback?.(fallbackReason(err))
+        provider = 'demo'
+      }
+    }
+    if (!cards) {
       await delay(500)
-      cards = mockGenerateFromContent(chunks[i], perChunk)
+      cards = mockGenerateFromContent(chunks[i], perChunk, opts)
     }
 
     for (const card of cards) {
@@ -774,7 +1011,11 @@ export async function generateFlashcardsFromContent(content, settings, { onProgr
   }
 
   if (!merged.length) {
-    throw new Error('No cards could be generated from this PDF. Try a different file or page range.')
+    throw new Error(
+      sourceLabel === 'PDF'
+        ? 'No cards could be generated from this PDF. Try a different file or page range.'
+        : 'No cards could be generated from this text. Try pasting a longer passage.',
+    )
   }
-  return merged
+  return total ? merged.slice(0, total) : merged
 }

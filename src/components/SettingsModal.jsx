@@ -38,7 +38,7 @@ export default function SettingsModal({ settings, onSave, onClose }) {
 
   // Fill percentage for the slider's progress track (presentational only —
   // drives a CSS gradient; the value itself is unchanged).
-  const cardPct = Math.round(((Number(draft.cardCount) - 3) / (20 - 3)) * 100)
+  const cardPct = Math.round(((Number(draft.cardCount) - 5) / (20 - 5)) * 100)
 
   function handleSave() {
     onSave(draft)
@@ -91,7 +91,7 @@ export default function SettingsModal({ settings, onSave, onClose }) {
                     aria-checked={selected}
                     disabled={!available}
                     className={`provider-card ${selected ? 'selected' : ''} ${available ? '' : 'unavailable'}`}
-                    onClick={() => update({ provider: p.id })}
+                    onClick={() => update({ provider: p.id, providerChosen: true })}
                   >
                     <strong>{p.name}</strong>
                     <span>{available ? p.sub : 'Not configured on server'}</span>
@@ -100,9 +100,10 @@ export default function SettingsModal({ settings, onSave, onClose }) {
               })}
             </div>
             <p className="field-note">
-              Demo is a preview mode — it builds cards offline on your device with no key. Gemini
-              generates real AI cards; its API key is configured on the server and never sent from
-              your browser. To enable Gemini, set GEMINI_API_KEY in the server&apos;s environment.
+              Gemini (the default) generates real AI cards; its API key is configured on the server
+              and never sent from your browser. Free use is limited to 20 AI requests per hour per
+              visitor — after that the app switches to Demo automatically until the hour resets.
+              Demo is a preview mode that builds cards offline on your device.
             </p>
           </section>
 
@@ -116,13 +117,13 @@ export default function SettingsModal({ settings, onSave, onClose }) {
             <div className="set-row">
               <label className="set-row-copy" htmlFor="cardCount">
                 <strong>Cards per set</strong>
-                <em>How many flashcards each generated deck contains.</em>
+                <em>Cards per deck (per section for PDFs). Also in the Generate panel&rsquo;s options.</em>
               </label>
               <div className="range-row">
                 <input
                   id="cardCount"
                   type="range"
-                  min="3"
+                  min="5"
                   max="20"
                   value={draft.cardCount}
                   style={{ '--range-pct': `${cardPct}%` }}

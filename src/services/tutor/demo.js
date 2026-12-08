@@ -60,6 +60,15 @@ export function demoTutorAnswer({ mode, style, question, deck, retrieved, cards,
     )
   }
 
+  // General coach (no deck) with nothing relevant in the learner's cards: the
+  // offline tutor can only answer from their own material, so say so.
+  if (!deck && !passage && !topCard && mode !== 'RECOMMEND' && mode !== 'REVIEW') {
+    return (
+      `I'm in preview mode right now, so I can only answer from your own flashcards — and none of them cover “${clean(question)}” yet. ` +
+      `Try again in a little while, or generate a deck on it and I'll explain it from your cards.`
+    )
+  }
+
   switch (mode) {
     case 'RECOMMEND':
       return demoRecommend(question, recommendations, state)

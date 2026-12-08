@@ -16,7 +16,7 @@
 // cached under different model keys, so they are never mixed (see semanticSearch
 // and retrieval's embedder-provider guard).
 
-import { callProvider } from './aiProxy.js'
+import { callProvider, geminiEmbeddingsUsable } from './aiProxy.js'
 
 export const LOCAL_DIM = 384
 const GEMINI_MODEL = 'gemini-embedding-001'
@@ -76,8 +76,10 @@ export function localEmbed(text, dim = LOCAL_DIM) {
 // Describe the embedder to use for a NEW index, given the current settings.
 // The index stores this so its query is always embedded the same way later.
 export function resolveEmbedder(settings) {
+  // Gemini embeddings only when Gemini is selected AND usable right now (key on
+  // the server, visitor within the hourly limit); otherwise the local embedder.
   const provider = settings?.provider || 'demo'
-  if (provider === 'gemini') {
+  if (provider === 'gemini' && geminiEmbeddingsUsable()) {
     return { provider: 'gemini', model: GEMINI_MODEL, dim: GEMINI_DIM, needsKey: true }
   }
   // Demo (and any non-Gemini provider) uses the offline local embedder.

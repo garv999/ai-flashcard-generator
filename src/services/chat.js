@@ -33,6 +33,9 @@ import {
 import { db } from './firebase'
 import { makeId } from '../utils/storage.js'
 
+// The general AI Coach conversation (not tied to a deck) uses this id.
+export const COACH_CHAT_ID = 'coach'
+
 const CHATS_KEY = 'aifc.chats'
 
 // Firestore writeBatch caps at 500 operations; stay comfortably under it.

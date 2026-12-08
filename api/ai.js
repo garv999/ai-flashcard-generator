@@ -32,6 +32,83 @@ const UPSTREAM = {
 // open-ended gateway to the account's API credits.
 const ALLOWED_MODELS = new Set(['gemini-3.6-flash', 'gemini-embedding-001'])
 
+// ---------------------------------------------------------------------------
+// Per-visitor rate limit — so nobody can drain the Gemini credits.
+//
+// Sliding window per visitor (client IP). Card generation and chat share one
+// budget; embeddings (used to index PDFs) get their own, larger budget because
+// one PDF needs several small embedding batches.
+//
+// The counters live in this server instance's memory: no extra service and no
+// extra keys. On a serverless host each warm instance keeps its own counters,
+// so the limit is best-effort rather than exact — it still stops a single
+// visitor (or a script) from hammering the endpoint.
+// ---------------------------------------------------------------------------
+const HOUR_MS = 60 * 60 * 1000
+export const RATE_LIMITS = {
+  generate: { max: 20, windowMs: HOUR_MS }, // chat + card generation
+  embeddings: { max: 60, windowMs: HOUR_MS }, // PDF indexing batches
+}
+const MAX_TRACKED_VISITORS = 10000 // memory guard
+
+const hits = new Map() // `${bucket}:${visitor}` -> timestamps (ms, oldest first)
+
+function bucketFor(path) {
+  return path === 'embeddings' ? 'embeddings' : 'generate'
+}
+
+// Visitor identity: the client IP. Behind a proxy/CDN (e.g. Vercel) the first
+// x-forwarded-for entry is the real client.
+function visitorId(req) {
+  const fwd = req.headers?.['x-forwarded-for']
+  const first = (Array.isArray(fwd) ? fwd[0] : fwd || '').split(',')[0].trim()
+  return first || req.headers?.['x-real-ip'] || req.socket?.remoteAddress || 'unknown'
+}
+
+function recent(key, windowMs, now) {
+  const list = (hits.get(key) || []).filter((t) => now - t < windowMs)
+  if (list.length) hits.set(key, list)
+  else hits.delete(key)
+  return list
+}
+
+// Read-only view of a visitor's budget (no request is counted).
+function peekLimit(bucket, visitor, now = Date.now()) {
+  const { max, windowMs } = RATE_LIMITS[bucket]
+  const list = recent(`${bucket}:${visitor}`, windowMs, now)
+  const remaining = Math.max(0, max - list.length)
+  const resetAt = list.length ? list[0] + windowMs : now
+  return { max, remaining, resetAt }
+}
+
+// Count one request. Returns { ok, max, remaining, resetAt }.
+function takeLimit(bucket, visitor, now = Date.now()) {
+  const { max, windowMs } = RATE_LIMITS[bucket]
+  const key = `${bucket}:${visitor}`
+  const list = recent(key, windowMs, now)
+  if (list.length >= max) return { ok: false, max, remaining: 0, resetAt: list[0] + windowMs }
+
+  if (!hits.has(key) && hits.size >= MAX_TRACKED_VISITORS) {
+    // Drop expired entries first; if still full, drop the oldest visitor.
+    for (const k of hits.keys()) recent(k, RATE_LIMITS[k.split(':')[0]]?.windowMs || HOUR_MS, now)
+    if (hits.size >= MAX_TRACKED_VISITORS) hits.delete(hits.keys().next().value)
+  }
+  list.push(now)
+  hits.set(key, list)
+  return { ok: true, max, remaining: max - list.length, resetAt: list[0] + windowMs }
+}
+
+function setLimitHeaders(res, limit) {
+  res.setHeader('X-RateLimit-Limit', String(limit.max))
+  res.setHeader('X-RateLimit-Remaining', String(limit.remaining))
+  res.setHeader('X-RateLimit-Reset', String(Math.ceil(limit.resetAt / 1000)))
+}
+
+// Test hook: clear all counters.
+export function resetRateLimits() {
+  hits.clear()
+}
+
 function hasKey(provider) {
   const cfg = UPSTREAM[provider]
   return !!(cfg && process.env[cfg.envKey])
@@ -56,10 +133,12 @@ function geminiUrl(cfg, path, model, stream) {
 }
 
 export default async function handler(req, res) {
-  // Status probe: whether Gemini is configured. Reveals no secret material —
-  // only whether a key is present — so the Settings UI can show availability.
+  // Status probe: whether Gemini is configured, plus this visitor's remaining
+  // generation budget. Reveals no secret material — only whether a key is
+  // present — so the UI can pick Gemini or fall back to preview mode.
   if (req.method === 'GET') {
-    return res.status(200).json({ providers: { gemini: hasKey('gemini') } })
+    const limit = peekLimit('generate', visitorId(req))
+    return res.status(200).json({ providers: { gemini: hasKey('gemini') }, limit })
   }
 
   if (req.method !== 'POST') {
@@ -87,6 +166,20 @@ export default async function handler(req, res) {
   if (!key) {
     return res.status(501).json({
       error: `Gemini is not configured on this server. Set ${cfg.envKey} to enable it, or use Demo mode.`,
+    })
+  }
+
+  // Rate limit — counted only for valid requests that would reach Gemini.
+  const limit = takeLimit(bucketFor(path), visitorId(req))
+  setLimitHeaders(res, limit)
+  if (!limit.ok) {
+    const retryAfter = Math.max(1, Math.ceil((limit.resetAt - Date.now()) / 1000))
+    res.setHeader('Retry-After', String(retryAfter))
+    return res.status(429).json({
+      error: `Free AI limit reached (${limit.max} requests per hour). Try again in about ${Math.ceil(retryAfter / 60)} min.`,
+      code: 'RATE_LIMITED',
+      bucket: bucketFor(path),
+      retryAfter,
     })
   }
 

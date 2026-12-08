@@ -37,7 +37,7 @@ export default function DashboardNav({
     { id: 'settings', label: 'Settings', Icon: SettingsIcon, go: onOpenSettings },
   ]
 
-  const name = user?.displayName || user?.email || 'Demo mode'
+  const name = user?.displayName || user?.email || 'Guest'
   const plan = user ? 'Synced to cloud' : 'Saved on this device'
 
   return (

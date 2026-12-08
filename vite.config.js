@@ -53,7 +53,10 @@ export default defineConfig({
           'firebase-firestore': ['firebase/firestore'],
           pdfjs: ['pdfjs-dist'],
           react: ['react', 'react-dom'],
-          three: ['three', '@react-three/fiber', '@react-three/drei'],
+          // Only three.js itself: it has no dependencies, so nothing the main page
+          // needs (React helpers etc.) gets pulled in and forced into the
+          // initial download. Fiber/drei stay with the lazily-loaded phone.
+          three: ['three'],
         },
       },
     },

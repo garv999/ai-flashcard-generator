@@ -1,9 +1,8 @@
-import { useState, useEffect } from 'react'
+import { useCallback, useState, useEffect, useMemo, useSyncExternalStore } from 'react'
 import Header from './components/Header.jsx'
 import Ambient from './components/Ambient.jsx'
 import CinematicHero from './components/CinematicHero.jsx'
-import TopicForm from './components/TopicForm.jsx'
-import PdfUpload from './components/PdfUpload.jsx'
+import GeneratePanel from './components/TopicForm.jsx'
 import DashboardNav from './components/DashboardNav.jsx'
 import DashboardHome from './components/DashboardHome.jsx'
 import DashboardAside from './components/DashboardAside.jsx'
@@ -12,8 +11,10 @@ import SettingsModal from './components/SettingsModal.jsx'
 import AuthModal from './components/AuthModal.jsx'
 import AnalyticsModal from './components/AnalyticsModal.jsx'
 import LearningIntelligenceModal from './components/LearningIntelligenceModal.jsx'
+import ChatAssistant from './components/ChatAssistant.jsx'
 import { AlertIcon, LogInIcon, CloseIcon } from './components/Icons.jsx'
 import { generateFlashcards, generateFlashcardsFromContent } from './services/aiService.js'
+import { fetchProviderStatus, getAiStatus, subscribeAiStatus } from './services/aiProxy.js'
 import { schedule } from './services/srs.js'
 import { recordReviewEvent } from './services/ml/index.js'
 import {
@@ -70,6 +71,25 @@ function LoadingState({ label = 'Generating your flashcards…' }) {
   )
 }
 
+// Live view of the shared AI status (Gemini configured? visitor over the hourly
+// limit?). Re-renders when the limit window ends so Gemini comes back by itself.
+function useAiStatus() {
+  const status = useSyncExternalStore(subscribeAiStatus, getAiStatus)
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    fetchProviderStatus() // learn whether Gemini is configured + remaining budget
+  }, [])
+  useEffect(() => {
+    const wait = status.limitedUntil - Date.now()
+    if (wait <= 0) return undefined
+    const t = setTimeout(() => setTick((n) => n + 1), Math.min(wait + 500, 2 ** 31 - 1))
+    return () => clearTimeout(t)
+  }, [status.limitedUntil])
+  return status
+}
+
+const timeOf = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+
 export default function App() {
   const { user, authReady, logout } = useAuth()
   useBackgroundParallax()
@@ -86,6 +106,9 @@ export default function App() {
   const [showAuth, setShowAuth] = useState(false)
   const [showAnalytics, setShowAnalytics] = useState(false)
   const [showIntelligence, setShowIntelligence] = useState(false)
+  const [showCoach, setShowCoach] = useState(false) // general AI Coach chat
+  // Stable, so the chat's Escape/focus effect doesn't re-run on every render.
+  const closeCoach = useCallback(() => setShowCoach(false), [])
   const [insightChats, setInsightChats] = useState({}) // conversations for AI-interaction analysis
   const [authBusy, setAuthBusy] = useState(false) // logout in-flight
   const [stats, setStats] = useState(loadLocalStats) // study analytics (device-local)
@@ -94,8 +117,27 @@ export default function App() {
   const [query, setQuery] = useState('') // dashboard search (decks / topics / cards)
   const [searchMode, setSearchMode] = useState('keyword') // 'keyword' | 'semantic'
 
-  // Settings stay device-local (they hold the provider + API key).
+  // Settings stay device-local (provider choice + card count; never a key).
   useEffect(() => saveSettings(settings), [settings])
+
+  // Which AI actually runs: Gemini when selected and usable, else the offline
+  // preview. `previewReason` says why we're in preview (null when on Gemini).
+  const aiStatus = useAiStatus()
+  const [aiNotice, setAiNotice] = useState(null) // one-off fallback notice
+  const limited = aiStatus.limitedUntil > Date.now()
+  const previewReason =
+    settings.provider === 'demo'
+      ? 'chosen'
+      : aiStatus.configured === false
+        ? 'unconfigured'
+        : limited
+          ? 'limited'
+          : null
+  const aiSettings = useMemo(
+    () => ({ ...settings, provider: previewReason ? 'demo' : 'gemini', previewReason }),
+    [settings, previewReason],
+  )
+  const limitResetText = limited ? timeOf(aiStatus.limitedUntil) : ''
 
   // Study analytics are kept on this device.
   useEffect(() => {
@@ -185,8 +227,9 @@ export default function App() {
   async function handleGenerate(topic) {
     setLoading(true)
     setError('')
+    setAiNotice(null)
     try {
-      const cards = await generateFlashcards(topic, settings)
+      const cards = await generateFlashcards(topic, aiSettings, { onFallback: setAiNotice })
       if (!cards.length) throw new Error('No cards were generated. Try a different topic.')
       await persistNewDeck({
         id: makeId(),
@@ -195,10 +238,64 @@ export default function App() {
         createdAt: new Date().toISOString(),
         source: 'topic',
       })
+      return true
     } catch (err) {
       setError(err.message || 'Something went wrong while generating cards.')
+      return false
     } finally {
       setLoading(false)
+    }
+  }
+
+  // Build a retrieval (RAG) index from a deck's source text so the AI can use
+  // the whole document, not just the generated cards. Best-effort: a failure
+  // here never blocks deck creation.
+  async function indexDeckSource(newDeck, text, pages, label = 'Indexing document for AI…') {
+    try {
+      setGenProgress(label)
+      const marker = await createAndSaveIndex({ deckId: newDeck.id, text, pages, settings: aiSettings, user })
+      if (marker) {
+        const withRag = { ...newDeck, rag: marker }
+        setSets((prev) => prev.map((d) => (d.id === newDeck.id ? withRag : d)))
+        if (user) await saveDeck(user.uid, withRag).catch(() => {})
+      }
+    } catch (err) {
+      console.warn('[Flashcards] Could not build retrieval index:', err?.message || err)
+    }
+  }
+
+  // Generate a deck from pasted text (notes, an article, a transcript). The
+  // whole deck holds the chosen number of cards. Returns true on success.
+  async function handleGenerateText(text, title) {
+    setLoading(true)
+    setError('')
+    setGenProgress('')
+    setAiNotice(null)
+    try {
+      const cards = await generateFlashcardsFromContent(text, aiSettings, {
+        total: Number(aiSettings.cardCount) || 10,
+        sourceLabel: 'text',
+        onFallback: setAiNotice,
+        onProgress: ({ current, total }) =>
+          setGenProgress(total > 1 ? `Generating cards… section ${current} of ${total}` : 'Generating cards…'),
+      })
+      if (!cards.length) throw new Error('No cards were generated from this text.')
+      const newDeck = {
+        id: makeId(),
+        topic: title,
+        cards,
+        createdAt: new Date().toISOString(),
+        source: 'text',
+      }
+      await persistNewDeck(newDeck)
+      await indexDeckSource(newDeck, text, undefined, 'Indexing your notes for AI…')
+      return true
+    } catch (err) {
+      setError(err.message || 'Something went wrong while generating from your text.')
+      return false
+    } finally {
+      setLoading(false)
+      setGenProgress('')
     }
   }
 
@@ -208,8 +305,10 @@ export default function App() {
     setLoading(true)
     setError('')
     setGenProgress('')
+    setAiNotice(null)
     try {
-      const cards = await generateFlashcardsFromContent(content, settings, {
+      const cards = await generateFlashcardsFromContent(content, aiSettings, {
+        onFallback: setAiNotice,
         onProgress: ({ current, total }) =>
           setGenProgress(
             total > 1 ? `Generating cards… section ${current} of ${total}` : 'Generating cards…',
@@ -230,21 +329,7 @@ export default function App() {
         ...(meta.pageRange ? { pageRange: meta.pageRange } : {}),
       }
       await persistNewDeck(newDeck)
-
-      // Build a retrieval (RAG) index from the same source text so the AI can
-      // understand the whole document — not just the generated cards. Best-effort:
-      // a failure here never blocks deck creation.
-      try {
-        setGenProgress('Indexing document for AI…')
-        const marker = await createAndSaveIndex({ deckId, text: content, pages: meta.pages, settings, user })
-        if (marker) {
-          const withRag = { ...newDeck, rag: marker }
-          setSets((prev) => prev.map((d) => (d.id === deckId ? withRag : d)))
-          if (user) await saveDeck(user.uid, withRag).catch(() => {})
-        }
-      } catch (err) {
-        console.warn('[Flashcards] Could not build retrieval index:', err?.message || err)
-      }
+      await indexDeckSource(newDeck, content, meta.pages)
       return true
     } catch (err) {
       setError(err.message || 'Something went wrong while generating from the PDF.')
@@ -277,6 +362,24 @@ export default function App() {
     }
   }
 
+  // Rename / pin / archive a deck. Same persistence path as reviews: optimistic
+  // local update, plus a Firestore write for signed-in users.
+  async function handleUpdateDeck(deckId, patch) {
+    const deck = sets.find((d) => d.id === deckId)
+    if (!deck) return
+    const updatedDeck = { ...deck, ...patch }
+    for (const k of Object.keys(patch)) if (patch[k] === false || patch[k] == null) delete updatedDeck[k]
+    setSets((prev) => prev.map((d) => (d.id === deckId ? updatedDeck : d)))
+    if (user) {
+      try {
+        await saveDeck(user.uid, updatedDeck)
+      } catch (err) {
+        console.error('[Flashcards] Failed to update deck:', err)
+        setCloudWarning(true)
+      }
+    }
+  }
+
   // Record a spaced-repetition rating for one card and persist the new schedule.
   // Updates local state optimistically; signed-in users also write to Firestore.
   async function handleRateCard(deckId, cardIndex, rating) {
@@ -302,7 +405,8 @@ export default function App() {
     const cards = deck.cards.map((c, i) =>
       i === cardIndex ? { ...c, srs: schedule(c, rating, now) } : c,
     )
-    const updatedDeck = { ...deck, cards }
+    // lastStudiedAt feeds the dashboard's "Recent" filter.
+    const updatedDeck = { ...deck, cards, lastStudiedAt: new Date(now).toISOString() }
     setSets((prev) => prev.map((d) => (d.id === deckId ? updatedDeck : d)))
     // Log the review for study analytics (streaks, retention, activity).
     setStats((prev) => recordReview(prev, rating, now))
@@ -428,11 +532,11 @@ export default function App() {
 
   return (
     <>
-      <CinematicHero onGetStarted={() => scrollTo('#workspace')} />
+      <CinematicHero onGetStarted={() => scrollTo('#workspace')} onNavigate={scrollTo} />
       <div className="app" id="workspace">
       <Ambient />
       <Header
-        provider={settings.provider}
+        provider={aiSettings.provider}
         query={query}
         onSearch={setQuery}
         searchMode={searchMode}
@@ -452,7 +556,7 @@ export default function App() {
             document.getElementById(id === 'top' ? 'workspace' : id)?.scrollIntoView({ block: 'start' })
           }
           onOpenAnalytics={() => setShowAnalytics(true)}
-          onOpenCoach={openIntelligence}
+          onOpenCoach={() => setShowCoach(true)}
           onOpenSettings={() => setShowSettings(true)}
         />
 
@@ -464,22 +568,48 @@ export default function App() {
             user={user}
             query={query}
             searchMode={searchMode}
-            settings={settings}
+            settings={aiSettings}
             onSelect={setActiveId}
             onDelete={handleDelete}
+            onUpdateDeck={handleUpdateDeck}
             onNewDeck={() => document.getElementById('generate')?.scrollIntoView({ block: 'start' })}
           />
 
           <div id="generate" />
 
-          <PdfUpload onGenerate={handleGeneratePdf} loading={loading} />
-
-          <TopicForm
-            onGenerate={handleGenerate}
+          <GeneratePanel
+            settings={settings}
+            onSettingsChange={(patch) => setSettings((s) => ({ ...s, ...patch }))}
+            onGenerateTopic={handleGenerate}
+            onGeneratePdf={handleGeneratePdf}
+            onGenerateText={handleGenerateText}
             loading={loading}
-            provider={settings.provider}
+            provider={aiSettings.provider}
+            previewReason={previewReason}
+            limitResetText={limitResetText}
             onConnectGemini={() => setShowSettings(true)}
           />
+
+          {aiNotice && (
+            <div className="banner warn" role="status">
+              <AlertIcon />
+              <span>
+                {aiNotice === 'rate_limited'
+                  ? `Free AI limit reached, so these are preview cards. Real AI cards are back${
+                      limitResetText ? ` at ${limitResetText}` : ' within the hour'
+                    }.`
+                  : 'Gemini didn’t respond, so these are preview cards. Try again in a moment.'}
+              </span>
+              <button
+                type="button"
+                className="banner-dismiss"
+                onClick={() => setAiNotice(null)}
+                aria-label="Dismiss"
+              >
+                <CloseIcon />
+              </button>
+            </div>
+          )}
 
           {!user && (
             <div className="banner demo-hint" role="note">
@@ -538,12 +668,12 @@ export default function App() {
               onCoachAction={handleCoachAction}
               coachNav={coachNav}
               user={user}
-              settings={settings}
+              settings={aiSettings}
             />
           )}
         </div>
 
-        <DashboardAside sets={sets} stats={stats} onOpenCoach={openIntelligence} />
+        <DashboardAside sets={sets} stats={stats} onOpenCoach={() => setShowCoach(true)} />
       </main>
 
       {showSettings && (
@@ -568,6 +698,19 @@ export default function App() {
         />
       )}
 
+      {/* The general AI Coach: a chat that isn't tied to one deck. Its
+          suggestions can jump straight into a deck's study mode. */}
+      <ChatAssistant
+        deck={null}
+        sets={sets}
+        stats={stats}
+        user={user}
+        settings={aiSettings}
+        open={showCoach}
+        onClose={closeCoach}
+        onCoachAction={handleCoachAction}
+      />
+
       {showIntelligence && (
         <LearningIntelligenceModal
           sets={sets}
@@ -582,7 +725,7 @@ export default function App() {
       <footer className="footer">
         {user
           ? `Signed in as ${user.displayName || user.email} · Decks synced to the cloud`
-          : 'Demo mode · Flashcards saved locally in your browser'}
+          : 'Flashcards saved locally in your browser'}
       </footer>
       </div>
     </>

@@ -4,11 +4,32 @@
 // - extractPdfText(): parses the PDF in the browser and returns the text of
 //   each page plus the total page count, reporting per-page progress.
 
-import * as pdfjsLib from 'pdfjs-dist'
 // Vite resolves this to a hashed URL and bundles the worker for production.
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl
+// pdf.js is about 475 KB, so it is only downloaded when a PDF is actually read
+// (or when the PDF tab is opened; see preloadPdfjs), not on page load.
+let pdfjsPromise = null
+function loadPdfjs() {
+  if (!pdfjsPromise) {
+    pdfjsPromise = import('pdfjs-dist')
+      .then((lib) => {
+        lib.GlobalWorkerOptions.workerSrc = workerUrl
+        return lib
+      })
+      .catch((err) => {
+        pdfjsPromise = null // allow a retry, e.g. after a network blip
+        throw err
+      })
+  }
+  return pdfjsPromise
+}
+
+// Warm the pdf.js download early (e.g. when the PDF tab is opened). Errors are
+// ignored here; extractPdfText retries and reports them.
+export function preloadPdfjs() {
+  loadPdfjs().catch(() => {})
+}
 
 export const MAX_PDF_BYTES = 20 * 1024 * 1024 // 20 MB
 
@@ -37,7 +58,7 @@ export function validatePdfFile(file) {
 // Extracts text from every page. Returns { numPages, pages } where
 // `pages[i]` is the text of page (i + 1). Calls onProgress({current,total}).
 export async function extractPdfText(file, { onProgress } = {}) {
-  const data = await file.arrayBuffer()
+  const [pdfjsLib, data] = await Promise.all([loadPdfjs(), file.arrayBuffer()])
   const loadingTask = pdfjsLib.getDocument({ data })
   const pdf = await loadingTask.promise
   try {

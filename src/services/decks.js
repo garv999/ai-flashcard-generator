@@ -54,6 +54,9 @@ export function saveDeck(uid, deck) {
   if (deck.quiz) data.quiz = deck.quiz // best score + last quiz attempt
   if (deck.plan) data.plan = deck.plan // study-plan config (schedule derived live)
   if (deck.rag) data.rag = deck.rag // retrieval-index marker ({ count, dim, provider })
+  if (deck.pinned) data.pinned = true // shown first + under the "Pinned" filter
+  if (deck.archived) data.archived = true // hidden from "All", shown under "Archived"
+  if (deck.lastStudiedAt) data.lastStudiedAt = deck.lastStudiedAt // drives the "Recent" filter
 
   return setDoc(doc(db, 'users', uid, 'decks', deck.id), data)
 }

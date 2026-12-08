@@ -6,6 +6,30 @@ import Mermaid from './Mermaid.jsx'
 // bubble's existing whitespace handling, so simple answers look exactly as
 // before. Parsing is done on the stored raw text, so visuals survive reload.
 
+// Inline Markdown the model commonly uses: **bold**, *italic* / _italic_ and
+// `code`. Headings ("## Title") render as a bold line. Everything is emitted
+// as React text/elements (never HTML), so model output can't inject markup.
+const INLINE = /(\*\*[^*\n]+?\*\*|__[^_\n]+?__|`[^`\n]+?`|\*[^*\s][^*\n]*?\*|(?<![A-Za-z0-9])_[^_\s][^_\n]*?_(?![A-Za-z0-9]))/g
+
+export function renderInline(text) {
+  const src = String(text || '').replace(/^#{1,6}\s+(.+)$/gm, '**$1**')
+  const out = []
+  let last = 0
+  let m
+  INLINE.lastIndex = 0
+  while ((m = INLINE.exec(src)) !== null) {
+    if (m.index > last) out.push(src.slice(last, m.index))
+    const t = m[0]
+    const key = out.length
+    if (t.startsWith('**') || t.startsWith('__')) out.push(<strong key={key}>{t.slice(2, -2)}</strong>)
+    else if (t.startsWith('`')) out.push(<code key={key} className="chat-inline-code">{t.slice(1, -1)}</code>)
+    else out.push(<em key={key}>{t.slice(1, -1)}</em>)
+    last = INLINE.lastIndex
+  }
+  if (last < src.length) out.push(src.slice(last))
+  return out.length === 1 && typeof out[0] === 'string' ? out[0] : out
+}
+
 const splitRow = (line) =>
   line
     .replace(/^\s*\|/, '')
@@ -72,7 +96,7 @@ function parseBlocks(text) {
 export default function MessageContent({ text }) {
   const blocks = parseBlocks(text || '')
   // Fast path: a plain-text answer renders exactly as before.
-  if (blocks.length === 1 && blocks[0].type === 'text') return blocks[0].text
+  if (blocks.length === 1 && blocks[0].type === 'text') return renderInline(blocks[0].text)
   if (blocks.length === 0) return text || ''
 
   return (
@@ -93,7 +117,7 @@ export default function MessageContent({ text }) {
                   <thead>
                     <tr>
                       {b.head.map((c, k) => (
-                        <th key={k}>{c}</th>
+                        <th key={k}>{renderInline(c)}</th>
                       ))}
                     </tr>
                   </thead>
@@ -102,7 +126,7 @@ export default function MessageContent({ text }) {
                   {b.body.map((row, r) => (
                     <tr key={r}>
                       {row.map((c, k) => (
-                        <td key={k}>{c}</td>
+                        <td key={k}>{renderInline(c)}</td>
                       ))}
                     </tr>
                   ))}
@@ -112,7 +136,7 @@ export default function MessageContent({ text }) {
           )
         return (
           <span key={i} className="chat-text">
-            {b.text}
+            {renderInline(b.text)}
           </span>
         )
       })}

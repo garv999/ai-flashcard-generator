@@ -2,7 +2,6 @@ import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import {
   CloseIcon,
   SendIcon,
-  MessageIcon,
   SparklesIcon,
   RotateIcon,
   TargetIcon,
@@ -14,6 +13,7 @@ import {
   FileTextIcon,
 } from './Icons.jsx'
 import {
+  COACH_CHAT_ID,
   makeMessage,
   loadLocalChat,
   saveLocalChat,
@@ -22,7 +22,10 @@ import {
 } from '../services/chat.js'
 import { askTutor } from '../services/tutor/index.js'
 import { buildCoachBriefing } from '../services/coach.js'
-import MessageContent from './MessageContent.jsx'
+import { liveProvider } from '../services/aiService.js'
+import { getAiStatus, aboutTime } from '../services/aiProxy.js'
+import MessageContent, { renderInline } from './MessageContent.jsx'
+import { CoachRobot } from './DashboardAside.jsx'
 
 // Tutor modes (spec §TUTOR MODES). Each chip forces a real tutor behavior: the
 // mode is passed through to askTutor, which adapts the answer to the learner's
@@ -56,8 +59,9 @@ const KIND_ICON = {
   empty: SparklesIcon,
 }
 
-// A slide-in AI Study Coach panel. Beyond answering questions about the deck /
-// PDF (with RAG), it analyzes the learner's progress across all decks — spaced
+// The AI Coach chat panel. With a `deck` it is the study coach for that deck /
+// PDF (answers with RAG); without one it is the general AI Coach, which answers
+// any study question and still knows the learner's progress. It analyzes the learner's progress across all decks — spaced
 // repetition, quizzes, analytics, mastery and study plans — to recommend what
 // to study next, surface weak areas, estimate workload and track exam prep.
 // Persists the conversation to localStorage (Demo) or Firestore (signed in).
@@ -125,14 +129,18 @@ export default function ChatAssistant({
   // closes or the active deck changes.
   const abortRef = useRef(null)
 
-  const deckId = deck?.id
-  const provider = settings?.provider || 'demo'
+  // Conversation key: the deck's id, or the shared general-coach chat.
+  const deckId = deck?.id || COACH_CHAT_ID
+  const preview = liveProvider(settings) !== 'gemini'
+  // Gemini selected but its limit is used up: say so, and when it comes back.
+  const limitedFor = settings?.previewReason === 'limited' ? getAiStatus().limitedUntil - Date.now() : 0
+  const firstName = String(user?.displayName || '').trim().split(/\s+/)[0]
 
   // Recompute the coaching briefing from live state whenever the panel opens or
   // progress changes. Drives both the briefing UI and the AI's coaching answers.
   const briefing = useMemo(
-    () => buildCoachBriefing({ sets, stats, activeId: deckId, now: Date.now() }),
-    [sets, stats, deckId, open],
+    () => buildCoachBriefing({ sets, stats, activeId: deck?.id, now: Date.now() }),
+    [sets, stats, deck?.id, open],
   )
 
   // Load / subscribe to this deck's conversation whenever the panel opens or the
@@ -298,6 +306,10 @@ export default function ChatAssistant({
   if (!open) return null
 
   const kind = deck?.source === 'pdf' ? 'PDF' : 'deck'
+  const greeting = deck
+    ? `Ask me anything about “${deck.topic}” — or tap a suggestion below.`
+    : 'What would you like to learn today?'
+  const recs = messages.length === 0 && briefing.hasDecks ? briefing.recommendations.slice(0, 3) : []
 
   return (
     <div className="chat-overlay" onClick={onClose}>
@@ -305,16 +317,17 @@ export default function ChatAssistant({
         className="chat-drawer"
         role="dialog"
         aria-modal="true"
-        aria-label={`Study coach for ${deck?.topic || 'this deck'}`}
+        aria-label={deck ? `AI Coach for ${deck.topic}` : 'AI Coach'}
         onClick={(e) => e.stopPropagation()}
       >
+        <CoachRobot className="chat-robot" />
         <header className="chat-head">
           <span className="chat-head-icon" aria-hidden="true">
             <SparklesIcon />
           </span>
           <div className="chat-head-titles">
-            <h2>Study coach</h2>
-            <p title={deck?.topic}>{deck?.topic}</p>
+            <h2>AI Coach</h2>
+            {deck && <p title={deck.topic}>{deck.topic}</p>}
             {deck?.rag?.count > 0 && (
               <span
                 className="chat-rag-badge"
@@ -328,85 +341,81 @@ export default function ChatAssistant({
             type="button"
             className="chat-close"
             onClick={onClose}
-            aria-label="Close assistant"
+            aria-label="Close AI Coach"
           >
             <CloseIcon />
           </button>
         </header>
 
         <div className="chat-messages" ref={listRef} data-lenis-prevent>
-          {messages.length === 0 && !typing && (
-            <div className="chat-welcome coach-welcome">
-              <div className="coach-hero">
-                <span className="coach-hero-icon" aria-hidden="true">
-                  <SparklesIcon />
-                </span>
-                <div className="coach-hero-text">
-                  <p className="coach-hero-title">Your study coach</p>
-                  <p className="coach-hero-sub">
-                    {briefing.hasDecks
-                      ? `${briefing.totals.due} due · ~${briefing.workloadMin} min today · ${briefing.streak}-day streak`
-                      : 'Create a deck and I’ll build your plan.'}
-                  </p>
-                </div>
-              </div>
+          {/* The coach always opens the conversation with a greeting. */}
+          <div className="chat-msg chat-msg-assistant chat-greeting">
+            <div className="chat-bubble">
+              Hi {firstName || 'there'}! {greeting}
+            </div>
+          </div>
 
-              {briefing.recommendations.length > 0 && (
-                <div className="coach-recs">
-                  {briefing.recommendations.slice(0, 4).map((r) => {
-                    const Icon = KIND_ICON[r.kind] || SparklesIcon
-                    const actionable = !!(r.deckId && r.mode && onCoachAction)
-                    const inner = (
-                      <>
-                        <span className={`coach-rec-icon kind-${r.kind}`} aria-hidden="true">
-                          <Icon />
-                        </span>
-                        <span className="coach-rec-body">
-                          <span className="coach-rec-title">{r.title}</span>
-                          <span className="coach-rec-detail">{r.detail}</span>
-                        </span>
-                        {actionable && (
-                          <span className="coach-rec-cta">
-                            {r.cta}
-                            <ChevronRightIcon />
-                          </span>
-                        )}
-                      </>
-                    )
-                    return actionable ? (
-                      <button key={r.id} type="button" className="coach-rec" onClick={() => act(r)}>
-                        {inner}
-                      </button>
-                    ) : (
-                      <div key={r.id} className="coach-rec coach-rec-static">
-                        {inner}
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-
-              <p className="coach-ask-hint">
-                <MessageIcon />
-                Ask me anything about your progress or this {kind}
+          {recs.length > 0 && (
+            <div className="chat-plan" aria-label="Suggested next steps">
+              <p className="chat-plan-head">
+                {[
+                  `${briefing.totals.due} due`,
+                  `~${briefing.workloadMin} min today`,
+                  briefing.streak > 0 && `${briefing.streak}-day streak`,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
               </p>
-              <div className="chat-welcome-actions">
-                {COACH_PROMPTS.map((a) => (
-                  <button
-                    key={a.key}
-                    type="button"
-                    className="chat-chip"
-                    onClick={() => send(a.prompt)}
-                    disabled={busy}
-                  >
-                    {a.label}
+              {recs.map((r) => {
+                const Icon = KIND_ICON[r.kind] || SparklesIcon
+                const actionable = !!(r.deckId && r.mode && onCoachAction)
+                const inner = (
+                  <>
+                    <span className={`coach-rec-icon kind-${r.kind}`} aria-hidden="true">
+                      <Icon />
+                    </span>
+                    <span className="coach-rec-body">
+                      <span className="coach-rec-title">{r.title}</span>
+                      <span className="coach-rec-detail">{r.detail}</span>
+                    </span>
+                    {actionable && (
+                      <span className="coach-rec-cta">
+                        {r.cta}
+                        <ChevronRightIcon />
+                      </span>
+                    )}
+                  </>
+                )
+                return actionable ? (
+                  <button key={r.id} type="button" className="coach-rec" onClick={() => act(r)}>
+                    {inner}
                   </button>
-                ))}
-              </div>
+                ) : (
+                  <div key={r.id} className="coach-rec coach-rec-static">
+                    {inner}
+                  </div>
+                )
+              })}
             </div>
           )}
 
-          {messages.map((m) => (
+          {messages.length === 0 && !typing && (
+            <div className="chat-suggest" role="group" aria-label="Suggested questions">
+              {COACH_PROMPTS.map((a) => (
+                <button
+                  key={a.key}
+                  type="button"
+                  className="chat-chip"
+                  onClick={() => send(a.prompt)}
+                  disabled={busy}
+                >
+                  {a.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+        {messages.map((m) => (
             <div key={m.id} className={`chat-msg chat-msg-${m.role}`}>
               <div className="chat-bubble">
                 {m.role !== 'assistant' ? (
@@ -416,7 +425,7 @@ export default function ChatAssistant({
                   // ```mermaid block or table would fail to parse); the finished
                   // message re-renders through MessageContent below.
                   <>
-                    {m.text}
+                    {renderInline(m.text)}
                     <span className="chat-caret" aria-hidden="true" />
                   </>
                 ) : (
@@ -463,10 +472,11 @@ export default function ChatAssistant({
           </p>
         )}
 
-        {provider === 'demo' && (
+        {preview && (
           <p className="chat-notice" role="note">
-            Demo mode — answers are generated from this {kind} on your device. Switch to Gemini in
-            Settings for full AI.
+            {limitedFor > 0
+              ? `Gemini's limit is used up — back in about ${aboutTime(limitedFor / 1000)}. Until then, answers come from your own ${deck ? kind : 'decks'} on this device.`
+              : `Preview mode — answers come from your own ${deck ? kind : 'decks'} on this device.`}
           </p>
         )}
 
@@ -481,7 +491,8 @@ export default function ChatAssistant({
             ref={inputRef}
             className="chat-textarea"
             rows={1}
-            placeholder={`Ask about this ${kind}…`}
+            placeholder={deck ? `Ask about this ${kind}…` : 'Ask anything…'}
+            aria-label="Message the AI Coach"
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {

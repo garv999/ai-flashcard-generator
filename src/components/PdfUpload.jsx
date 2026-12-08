@@ -1,5 +1,5 @@
-import { useState, useRef, useId } from 'react'
-import { UploadIcon, FileTextIcon, CloseIcon, SparklesIcon, AlertIcon } from './Icons.jsx'
+import { useState, useRef, useId, useEffect, forwardRef, useImperativeHandle } from 'react'
+import { UploadIcon, FileTextIcon, CloseIcon, AlertIcon } from './Icons.jsx'
 import {
   validatePdfFile,
   extractPdfText,
@@ -7,9 +7,12 @@ import {
   formatBytes,
 } from '../services/pdfService.js'
 
-// Upload a PDF, extract its text, choose a page range, and generate cards.
-// onGenerate(content, meta) should return a Promise<boolean> (true on success).
-export default function PdfUpload({ onGenerate, loading }) {
+// The "From PDF" tab of the Generate panel: upload a PDF, extract its text and
+// choose a page range. The panel's shared Generate button calls, via the ref:
+//   prepare() -> { content, meta } | null  (null = not ready; shows the reason)
+//   reset()   -> clear the selected file after a successful generation
+// onStateChange({ ready, busy, hasFile }) tells the panel whether it can generate.
+const PdfUpload = forwardRef(function PdfUpload({ loading, onStateChange }, ref) {
   const [file, setFile] = useState(null)
   const [pages, setPages] = useState(null) // array of per-page text, or null
   const [numPages, setNumPages] = useState(0)
@@ -26,6 +29,11 @@ export default function PdfUpload({ onGenerate, loading }) {
   const toId = useId()
 
   const busy = extracting || loading
+  const ready = !!pages && !extracting
+
+  useEffect(() => {
+    onStateChange?.({ ready, busy: extracting, hasFile: !!file })
+  }, [ready, extracting, file, onStateChange])
 
   function reset() {
     setFile(null)
@@ -80,8 +88,12 @@ export default function PdfUpload({ onGenerate, loading }) {
     if (dropped) handleFile(dropped)
   }
 
-  async function handleGenerate() {
-    if (!pages || busy) return
+  // Validate the selection and build the generation request.
+  function prepare() {
+    if (!pages || busy) {
+      if (!file) setError('Choose a PDF first.')
+      return null
+    }
 
     let from = 1
     let to = numPages
@@ -90,7 +102,7 @@ export default function PdfUpload({ onGenerate, loading }) {
       to = Number(toPage)
       if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to > numPages || from > to) {
         setError(`Enter a valid page range between 1 and ${numPages}.`)
-        return
+        return null
       }
     }
     setError('')
@@ -98,7 +110,7 @@ export default function PdfUpload({ onGenerate, loading }) {
     const content = pagesToText(pages, from, to)
     if (content.trim().length < 30) {
       setError('The selected pages have too little text to generate flashcards.')
-      return
+      return null
     }
 
     const meta = {
@@ -112,19 +124,15 @@ export default function PdfUpload({ onGenerate, loading }) {
       pageRange: rangeMode === 'range' ? { from, to } : null,
     }
 
-    const ok = await onGenerate(content, meta)
-    if (ok) reset()
+    return { content, meta }
   }
+
+  useImperativeHandle(ref, () => ({ prepare, reset }))
 
   // ---- Empty state: drop zone -------------------------------------------
   if (!file) {
     return (
-      <section className="pdf-panel" aria-labelledby="pdf-heading">
-        <h2 id="pdf-heading" className="pdf-heading">
-          <FileTextIcon className="pdf-heading-icon" />
-          Generate from a PDF
-        </h2>
-
+      <div className="pdf-embed">
         <div
           className={`pdf-dropzone ${dragOver ? 'drag-over' : ''}`}
           onDragOver={(e) => {
@@ -165,7 +173,7 @@ export default function PdfUpload({ onGenerate, loading }) {
             <span>{error}</span>
           </div>
         )}
-      </section>
+      </div>
     )
   }
 
@@ -173,12 +181,7 @@ export default function PdfUpload({ onGenerate, loading }) {
   const pct = progress?.total ? Math.round((progress.current / progress.total) * 100) : 0
 
   return (
-    <section className="pdf-panel" aria-labelledby="pdf-heading">
-      <h2 id="pdf-heading" className="pdf-heading">
-        <FileTextIcon className="pdf-heading-icon" />
-        Generate from a PDF
-      </h2>
-
+    <div className="pdf-embed">
       <div className="pdf-file-card">
         <span className="pdf-file-icon" aria-hidden="true">
           <FileTextIcon />
@@ -273,24 +276,6 @@ export default function PdfUpload({ onGenerate, loading }) {
             </div>
           )}
 
-          <button
-            type="button"
-            className="btn-primary pdf-generate"
-            onClick={handleGenerate}
-            disabled={loading}
-          >
-            {loading ? (
-              <>
-                <span className="spinner spinner-sm" aria-hidden="true" />
-                Generating…
-              </>
-            ) : (
-              <>
-                <SparklesIcon />
-                Generate flashcards from PDF
-              </>
-            )}
-          </button>
         </>
       )}
 
@@ -300,6 +285,8 @@ export default function PdfUpload({ onGenerate, loading }) {
           <span>{error}</span>
         </div>
       )}
-    </section>
+    </div>
   )
-}
+})
+
+export default PdfUpload

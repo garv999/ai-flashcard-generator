@@ -105,6 +105,31 @@ export function reviewsOn(stats, key) {
   return stats?.days?.[key]?.r || 0
 }
 
+// Last `n` days of real activity for the dashboard sparklines (oldest → newest).
+//   decks / cards : library size at the end of each day (from deck createdAt)
+//   reviews       : reviews done that day
+//   recall        : share of that day's reviews NOT rated "Again" (null = no reviews)
+export function dashboardTrends(sets, stats, now = Date.now(), n = 7) {
+  const out = { decks: [], cards: [], reviews: [], recall: [] }
+  const list = Array.isArray(sets) ? sets : []
+  const today = new Date(now)
+  for (let i = n - 1; i >= 0; i--) {
+    const day = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i)
+    const endOfDay = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1).getTime()
+    const existing = list.filter((s) => {
+      const t = Date.parse(s?.createdAt)
+      return Number.isNaN(t) || t < endOfDay // undated decks count as always there
+    })
+    out.decks.push(existing.length)
+    out.cards.push(existing.reduce((sum, s) => sum + (s.cards?.length || 0), 0))
+    const b = stats?.days?.[dayKey(day.getTime())]
+    const r = b?.r || 0
+    out.reviews.push(r)
+    out.recall.push(r ? (r - (b.a || 0)) / r : null)
+  }
+  return out
+}
+
 // Consecutive days with reviews, ending today (a one-day grace period so the
 // streak doesn't read 0 first thing before today's session).
 export function currentStreak(stats, now = Date.now()) {

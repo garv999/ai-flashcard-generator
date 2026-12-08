@@ -32,12 +32,12 @@ export function LogoMark(props) {
     >
       <defs>
         <radialGradient id="logoSphere" cx="0.34" cy="0.3" r="0.8">
-          <stop offset="0%" stopColor="#ffffff" />
-          <stop offset="46%" stopColor="#e4e7ff" />
-          <stop offset="100%" stopColor="#a6b0f4" />
+          <stop offset="0%" stopColor="currentColor" />
+          <stop offset="55%" stopColor="currentColor" stopOpacity="0.85" />
+          <stop offset="100%" stopColor="currentColor" stopOpacity="0.55" />
         </radialGradient>
       </defs>
-      <g fill="url(#logoSphere)" stroke="rgba(46, 42, 104, 0.32)" strokeWidth={0.4}>
+      <g fill="url(#logoSphere)" stroke="rgba(128, 128, 128, 0.45)" strokeWidth={0.4}>
         {/* six outer spheres, then the larger hub on top */}
         <circle cx="12" cy="6.7" r="3.05" />
         <circle cx="16.6" cy="9.35" r="3.05" />
@@ -104,6 +104,23 @@ export function PlayIcon(props) {
   )
 }
 
+export function SunIcon(props) {
+  return (
+    <svg {...base} {...props}>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+    </svg>
+  )
+}
+
+export function MoonIcon(props) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+    </svg>
+  )
+}
+
 export function SettingsIcon(props) {
   return (
     <svg {...base} {...props}>
@@ -126,6 +143,49 @@ export function TrashIcon(props) {
     <svg {...base} {...props}>
       <path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
       <path d="M10 11v6M14 11v6" />
+    </svg>
+  )
+}
+
+export function MoreIcon(props) {
+  return (
+    <svg {...base} {...props}>
+      <circle cx="12" cy="5" r="1.4" fill="currentColor" />
+      <circle cx="12" cy="12" r="1.4" fill="currentColor" />
+      <circle cx="12" cy="19" r="1.4" fill="currentColor" />
+    </svg>
+  )
+}
+
+export function PinIcon(props) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M12 17v5M9 3h6l-1 6 3 3v2H7v-2l3-3-1-6Z" />
+    </svg>
+  )
+}
+
+export function ArchiveIcon(props) {
+  return (
+    <svg {...base} {...props}>
+      <rect x="3" y="4" width="18" height="4" rx="1" />
+      <path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4" />
+    </svg>
+  )
+}
+
+export function PencilIcon(props) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4ZM13.5 6.5l4 4" />
+    </svg>
+  )
+}
+
+export function DownloadIcon(props) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
     </svg>
   )
 }

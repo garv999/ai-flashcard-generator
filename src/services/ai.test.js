@@ -4,9 +4,9 @@
 // upstream provider and the /api/ai proxy are both stubbed with vi.fn().
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import handler from '../../api/ai.js'
-import { callProvider } from './aiProxy.js'
-import { generateFlashcards, runChat } from './aiService.js'
+import handler, { resetRateLimits, RATE_LIMITS } from '../../api/ai.js'
+import { callProvider, streamProvider, getAiStatus, resetAiStatus, aboutTime } from './aiProxy.js'
+import { generateFlashcards, generateFlashcardsFromContent, runChat, buildUserPrompt, buildContentPrompt, generationOptions } from './aiService.js'
 import { resolveEmbedder, embedTexts } from './embeddings.js'
 import { deserializeIndex } from './retrieval.js'
 
@@ -39,6 +39,8 @@ function upstreamJson(obj, { ok = true, status = 200, ctype = 'application/json'
 
 beforeEach(() => {
   process.env.GEMINI_API_KEY = KEY
+  resetRateLimits()
+  resetAiStatus()
 })
 afterEach(() => {
   delete process.env.GEMINI_API_KEY
@@ -54,13 +56,14 @@ describe('api/ai proxy — routing & validation', () => {
     const res = mockRes()
     await handler(mockReq('GET'), res)
     const json = JSON.parse(res.body)
-    expect(json).toEqual({ providers: { gemini: true } })
+    expect(json.providers).toEqual({ gemini: true })
+    expect(json.limit).toMatchObject({ max: RATE_LIMITS.generate.max, remaining: RATE_LIMITS.generate.max })
     expect(res.body).not.toContain(KEY)
 
     delete process.env.GEMINI_API_KEY
     const res2 = mockRes()
     await handler(mockReq('GET'), res2)
-    expect(JSON.parse(res2.body)).toEqual({ providers: { gemini: false } })
+    expect(JSON.parse(res2.body).providers).toEqual({ gemini: false })
   })
 
   it('rejects an unsupported provider (openai)', async () => {
@@ -163,6 +166,137 @@ describe('api/ai proxy — routing & validation', () => {
 })
 
 // ===========================================================================
+// Server proxy — per-visitor rate limit
+// ===========================================================================
+describe('api/ai proxy — rate limit', () => {
+  const chatBody = (ip) => ({
+    method: 'POST',
+    headers: { 'x-forwarded-for': `${ip}, 10.0.0.1` },
+    body: { provider: 'gemini', path: 'chat', body: { model: 'gemini-3.6-flash', contents: [] } },
+  })
+  const embedBody = (ip) => ({
+    method: 'POST',
+    headers: { 'x-forwarded-for': ip },
+    body: { provider: 'gemini', path: 'embeddings', body: { model: 'gemini-embedding-001', requests: [] } },
+  })
+
+  it('allows 20 generation requests per visitor per hour, then returns 429 with Retry-After', async () => {
+    const fetchMock = vi.fn(async () => upstreamJson({ candidates: [] }))
+    vi.stubGlobal('fetch', fetchMock)
+    const max = RATE_LIMITS.generate.max
+    expect(max).toBe(20)
+
+    for (let i = 0; i < max; i++) {
+      const res = mockRes()
+      await handler(chatBody('1.2.3.4'), res)
+      expect(res.statusCode).toBe(200)
+      expect(res.headers['x-ratelimit-remaining']).toBe(String(max - i - 1))
+    }
+    const blocked = mockRes()
+    await handler(chatBody('1.2.3.4'), blocked)
+    expect(blocked.statusCode).toBe(429)
+    expect(Number(blocked.headers['retry-after'])).toBeGreaterThan(0)
+    const json = JSON.parse(blocked.body)
+    expect(json).toMatchObject({ code: 'RATE_LIMITED', bucket: 'generate' })
+    // The blocked request never reached Gemini.
+    expect(fetchMock).toHaveBeenCalledTimes(max)
+
+    // A different visitor has their own budget.
+    const other = mockRes()
+    await handler(chatBody('5.6.7.8'), other)
+    expect(other.statusCode).toBe(200)
+
+    // Embeddings have a separate budget, so PDF indexing still works.
+    const embed = mockRes()
+    await handler(embedBody('1.2.3.4'), embed)
+    expect(embed.statusCode).toBe(200)
+
+    // The status probe reports the exhausted budget.
+    const status = mockRes()
+    await handler({ method: 'GET', headers: { 'x-forwarded-for': '1.2.3.4' } }, status)
+    expect(JSON.parse(status.body).limit.remaining).toBe(0)
+  })
+
+  it('does not count invalid requests', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => upstreamJson({ candidates: [] })))
+    for (let i = 0; i < 25; i++) {
+      const res = mockRes()
+      await handler({ method: 'POST', headers: { 'x-forwarded-for': '9.9.9.9' }, body: { provider: 'gemini', path: 'chat', body: { model: 'not-allowed' } } }, res)
+      expect(res.statusCode).toBe(400)
+    }
+    const ok = mockRes()
+    await handler(chatBody('9.9.9.9'), ok)
+    expect(ok.statusCode).toBe(200)
+  })
+})
+
+// ===========================================================================
+// Client — Gemini by default, preview fallback
+// ===========================================================================
+describe('client fallback to preview cards', () => {
+  const geminiCards = { candidates: [{ content: { parts: [{ text: '[{"question":"Q?","answer":"A."}]' }] } }] }
+
+  it('falls back to preview cards when the hourly limit is reached, and stops calling Gemini', async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: false,
+      status: 429,
+      headers: new Map([['retry-after', '600']]),
+      text: async () => JSON.stringify({ error: 'Free AI limit reached', code: 'RATE_LIMITED', bucket: 'generate', retryAfter: 600 }),
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    const onFallback = vi.fn()
+
+    const cards = await generateFlashcards('Gravity waves', { provider: 'gemini', cardCount: 3 }, { onFallback })
+    expect(cards).toHaveLength(3) // preview cards
+    expect(onFallback).toHaveBeenCalledWith('rate_limited')
+    expect(getAiStatus().limitedUntil).toBeGreaterThan(Date.now() + 500 * 1000)
+
+    // While limited, the next request goes straight to preview — no network call.
+    fetchMock.mockClear()
+    await generateFlashcards('Gravity waves', { provider: 'gemini', cardCount: 2 })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('falls back when Gemini is not configured on the server (501)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 501, text: async () => JSON.stringify({ error: 'not configured' }) })))
+    const onFallback = vi.fn()
+    const cards = await generateFlashcards('Plate tectonics', { provider: 'gemini', cardCount: 2 }, { onFallback })
+    expect(cards).toHaveLength(2)
+    expect(onFallback).toHaveBeenCalledWith('unavailable')
+    expect(getAiStatus().configured).toBe(false)
+  })
+
+  it('falls back on a network error but keeps Gemini usable for the next try', async () => {
+    const fetchMock = vi.fn(async () => {
+      throw new TypeError('Failed to fetch')
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const onFallback = vi.fn()
+    const cards = await generateFlashcards('Cell biology', { provider: 'gemini', cardCount: 2 }, { onFallback })
+    expect(cards).toHaveLength(2)
+    expect(onFallback).toHaveBeenCalledWith('unavailable')
+
+    fetchMock.mockImplementation(async () => ({ ok: true, status: 200, text: async () => JSON.stringify(geminiCards) }))
+    const real = await generateFlashcards('Cell biology', { provider: 'gemini', cardCount: 1 })
+    expect(real).toEqual([{ question: 'Q?', answer: 'A.' }])
+  })
+
+  it('runChat returns null (offline answer) when Gemini fails before streaming', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 500, text: async () => '{}' })))
+    const out = await runChat({ system: 's', messages: [{ role: 'user', content: 'hi' }], settings: { provider: 'gemini' } })
+    expect(out).toBeNull()
+  })
+
+  it('runChat surfaces "busy, try again" when Gemini is overloaded (503), instead of a preview answer', async () => {
+    const body = JSON.stringify({ error: { code: 503, message: 'This model is currently experiencing high demand.' } })
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 503, text: async () => body })))
+    const err = await runChat({ system: 's', messages: [{ role: 'user', content: 'hi' }], settings: { provider: 'gemini' }, onToken: () => {} }).catch((e) => e)
+    expect(err.code).toBe('BUSY')
+    expect(err.message).toMatch(/busy right now/i)
+  })
+})
+
+// ===========================================================================
 // Client adapter — aiProxy / aiService / embeddings (mock the /api/ai call)
 // ===========================================================================
 describe('client Gemini adapter', () => {
@@ -255,5 +389,223 @@ describe('embedding invalidation', () => {
     const gem = { v: 1, embedder: { provider: 'gemini', model: 'gemini-embedding-001', dim: 4 }, count: 1, dim: 4, vecs: 'AAAAAA==', chunks: ['x'] }
     expect(deserializeIndex(local)).not.toBeNull()
     expect(deserializeIndex(gem)).not.toBeNull()
+  })
+})
+
+// ===========================================================================
+// Generate panel options — count, difficulty, card style, text mode
+// ===========================================================================
+describe('generation options', () => {
+  const NOTES =
+    'Photosynthesis is the process plants use to turn light into chemical energy. ' +
+    'Chlorophyll is the green pigment that absorbs light inside the chloroplasts. ' +
+    'The light reactions happen in the thylakoid membranes and produce ATP and NADPH. ' +
+    'The Calvin cycle uses ATP and NADPH to fix carbon dioxide into sugar molecules. ' +
+    'Stomata are small pores on leaves that let carbon dioxide in and oxygen out of the plant. ' +
+    'Glucose made by photosynthesis fuels growth and is stored as starch for later use.'
+
+  it('normalises options with safe defaults and clamps', () => {
+    expect(generationOptions({})).toEqual({ count: 10, difficulty: 'intermediate', style: 'qa' })
+    expect(generationOptions({ cardCount: 99, difficulty: 'expert', cardStyle: 'x' })).toEqual({ count: 20, difficulty: 'intermediate', style: 'qa' })
+    expect(generationOptions({ cardCount: 7, difficulty: 'advanced', cardStyle: 'cloze' })).toEqual({ count: 7, difficulty: 'advanced', style: 'cloze' })
+  })
+
+  it('puts difficulty and card style into the Gemini prompts', () => {
+    const p = buildUserPrompt('Black holes', 8, { difficulty: 'beginner', style: 'definitions' })
+    expect(p).toContain('exactly 8')
+    expect(p).toMatch(/beginner/i)
+    expect(p).toMatch(/definition card/i)
+    const c = buildContentPrompt('some text', 5, { difficulty: 'advanced', style: 'cloze' })
+    expect(c).toMatch(/advanced learner/i)
+    expect(c).toContain('_____')
+    expect(c).toContain('STUDY MATERIAL')
+  })
+
+  it('sends the chosen options to Gemini', async () => {
+    let body
+    vi.stubGlobal('fetch', vi.fn(async (_e, o) => {
+      body = JSON.parse(o.body)
+      return { ok: true, status: 200, text: async () => JSON.stringify({ candidates: [{ content: { parts: [{ text: '[{"question":"Q","answer":"A"}]' }] } }] }) }
+    }))
+    await generateFlashcards('Black holes', { provider: 'gemini', cardCount: 6, difficulty: 'advanced', cardStyle: 'cloze' })
+    const prompt = body.body.contents[0].parts[0].text
+    expect(prompt).toContain('exactly 6')
+    expect(prompt).toMatch(/advanced learner/i)
+    expect(prompt).toMatch(/fill-in-the-blank/i)
+  })
+
+  it('preview mode honours count (up to 20), difficulty and style', async () => {
+    const twenty = await generateFlashcards('Black holes', { provider: 'demo', cardCount: 20 })
+    expect(twenty).toHaveLength(20)
+    expect(new Set(twenty.map((c) => c.question)).size).toBe(20) // no duplicates
+
+    const beginner = await generateFlashcards('Black holes', { provider: 'demo', cardCount: 5, difficulty: 'beginner' })
+    const advanced = await generateFlashcards('Black holes', { provider: 'demo', cardCount: 5, difficulty: 'advanced' })
+    expect(beginner[0].question).not.toBe(advanced[0].question)
+    expect(advanced.map((c) => c.question).join(' ')).toMatch(/trade-offs|edge cases|avoid/i)
+
+    const cloze = await generateFlashcards('Black holes', { provider: 'demo', cardCount: 5, cardStyle: 'cloze' })
+    for (const c of cloze) {
+      expect(c.question).toContain('_____')
+      expect(c.answer.split(' ').length).toBeLessThanOrEqual(4)
+    }
+    const defs = await generateFlashcards('Black holes', { provider: 'demo', cardCount: 5, cardStyle: 'definitions' })
+    expect(defs[0].question).toBe('Black holes')
+    expect(defs.every((c) => !c.question.endsWith('?'))).toBe(true)
+  })
+
+  it('text mode makes exactly the chosen number of cards from the pasted text', async () => {
+    const cards = await generateFlashcardsFromContent(NOTES, { provider: 'demo', cardCount: 5 }, { total: 5, sourceLabel: 'text' })
+    expect(cards).toHaveLength(5)
+    // Built from the text itself.
+    expect(cards.some((c) => /chlorophyll|calvin|stomata|photosynthesis/i.test(c.answer))).toBe(true)
+
+    const defs = await generateFlashcardsFromContent(NOTES, { provider: 'demo', cardStyle: 'definitions' }, { total: 3, sourceLabel: 'text' })
+    expect(defs[0]).toEqual({ question: 'Photosynthesis', answer: 'The process plants use to turn light into chemical energy.' })
+
+    const cloze = await generateFlashcardsFromContent(NOTES, { provider: 'demo', cardStyle: 'cloze' }, { total: 3, sourceLabel: 'text' })
+    expect(cloze.every((c) => c.question.includes('_____') && NOTES.includes(c.answer))).toBe(true)
+  })
+
+  it('preview keeps a heading line separate and tops up short text to the requested size', async () => {
+    const withHeading = `Photosynthesis Basics\n${NOTES}`
+    const defs = await generateFlashcardsFromContent(withHeading, { provider: 'demo', cardStyle: 'definitions' }, { total: 10, sourceLabel: 'text' })
+    expect(defs[0].question).toBe('Photosynthesis')
+    expect(defs).toHaveLength(10)
+    expect(new Set(defs.map((c) => c.question)).size).toBe(10)
+    // Wrapped PDF lines (lower-case continuation) are still joined into one sentence.
+    const wrapped = await generateFlashcardsFromContent(
+      'Chlorophyll is the green pigment that absorbs\nlight inside the chloroplasts of every leaf cell.',
+      { provider: 'demo', cardStyle: 'definitions' },
+      { total: 1, sourceLabel: 'text' },
+    )
+    expect(wrapped[0].answer).toBe('The green pigment that absorbs light inside the chloroplasts of every leaf cell.')
+  })
+
+  it('text mode explains too-short text in its own words', async () => {
+    await expect(generateFlashcardsFromContent('too short', { provider: 'demo' }, { total: 5, sourceLabel: 'text' })).rejects.toThrow(/text does not contain enough/i)
+  })
+})
+
+// ===========================================================================
+// Chat first-token timeout — Gemini can stall for minutes when overloaded
+// ===========================================================================
+describe('chat first-token timeout', () => {
+  // A fetch that never answers until its signal aborts (like a stalled Gemini).
+  function hangingFetch() {
+    return vi.fn((_e, opts) => new Promise((_resolve, reject) => {
+      opts.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })))
+    }))
+  }
+
+  // An SSE response that emits the given text chunks, `gapMs` apart.
+  function sseFetch(chunks, gapMs) {
+    return vi.fn(async () => {
+      const enc = new TextEncoder()
+      let i = 0
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: (h) => (h.toLowerCase() === 'content-type' ? 'text/event-stream' : null) },
+        body: {
+          getReader: () => ({
+            read: async () => {
+              if (i >= chunks.length) return { done: true }
+              await new Promise((r) => setTimeout(r, gapMs))
+              const payload = { candidates: [{ content: { parts: [{ text: chunks[i++] }] } }] }
+              return { done: false, value: enc.encode(`data: ${JSON.stringify(payload)}\n\n`) }
+            },
+          }),
+        },
+      }
+    })
+  }
+
+  it('gives up with a TIMEOUT error when no text arrives in time', async () => {
+    const fetchMock = hangingFetch()
+    vi.stubGlobal('fetch', fetchMock)
+    const err = await streamProvider('gemini', 'chat', { model: 'gemini-3.6-flash' }, { onToken: () => {}, firstTokenTimeoutMs: 30 }).catch((e) => e)
+    expect(err.code).toBe('TIMEOUT')
+    expect(err.name).not.toBe('AbortError') // a timeout is not a user cancel
+    expect(err.message).toMatch(/taking too long/i)
+    expect(fetchMock.mock.calls[0][1].signal.aborted).toBe(true) // request was cancelled
+  })
+
+  it('does not cut off a long answer once text has started streaming', async () => {
+    vi.stubGlobal('fetch', sseFetch(['Hello ', 'there ', 'friend'], 25))
+    const seen = []
+    const out = await streamProvider('gemini', 'chat', { model: 'gemini-3.6-flash' }, { onToken: (t) => seen.push(t), firstTokenTimeoutMs: 40 })
+    expect(out).toBe('Hello there friend') // total ~75ms > 40ms timeout
+    expect(seen).toEqual(['Hello ', 'there ', 'friend'])
+  })
+
+  it('a user cancel stays an AbortError, not a timeout', async () => {
+    vi.stubGlobal('fetch', hangingFetch())
+    const ac = new AbortController()
+    const p = streamProvider('gemini', 'chat', { model: 'gemini-3.6-flash' }, { signal: ac.signal, onToken: () => {}, firstTokenTimeoutMs: 5000 })
+    ac.abort()
+    const err = await p.catch((e) => e)
+    expect(err.name).toBe('AbortError')
+  })
+
+  it('chat requests ask Gemini for low thinking and use the timeout', async () => {
+    const fetchMock = sseFetch(['ok'], 1)
+    vi.stubGlobal('fetch', fetchMock)
+    await runChat({ system: 's', messages: [{ role: 'user', content: 'hi' }], settings: { provider: 'gemini' }, onToken: () => {} })
+    const sent = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(sent.body.generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'low' })
+    expect(sent.body.model).toBe('gemini-3.6-flash') // model unchanged
+  })
+})
+
+// ===========================================================================
+// Google's own quota on the API key (free tier: 20 requests/day per model)
+// ===========================================================================
+describe('Google API-key quota (429 RESOURCE_EXHAUSTED)', () => {
+  const googleDaily = {
+    error: {
+      code: 429,
+      status: 'RESOURCE_EXHAUSTED',
+      message: 'You exceeded your current quota, please check your plan and billing details.',
+      details: [
+        { '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier', quotaDimensions: { model: 'gemini-3.6-flash' }, quotaValue: '20' }] },
+        { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '72100s' },
+      ],
+    },
+  }
+
+  it('chat tells the learner the daily limit is used up and when it resets', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 429, headers: { get: () => null }, text: async () => JSON.stringify(googleDaily) })))
+    const before = Date.now()
+    const err = await runChat({ system: 's', messages: [{ role: 'user', content: 'hi' }], settings: { provider: 'gemini' }, onToken: () => {} }).catch((e) => e)
+    expect(err.code).toBe('RATE_LIMITED')
+    expect(err.message).toBe("Gemini's free daily limit for this API key is used up. It resets in about 20 hours.")
+    // Stops calling Gemini until Google's reset time, not just for an hour.
+    expect(getAiStatus().limitedUntil).toBeGreaterThanOrEqual(before + 72100 * 1000)
+    expect(getAiStatus().embedLimitedUntil).toBe(0)
+  })
+
+  it("the app's own hourly limit keeps its message", async () => {
+    const own = { error: 'Free AI limit reached (20 requests per hour). Try again in about 12 min.', code: 'RATE_LIMITED', bucket: 'generate', retryAfter: 700 }
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 429, headers: { get: () => null }, text: async () => JSON.stringify(own) })))
+    const err = await runChat({ system: 's', messages: [{ role: 'user', content: 'hi' }], settings: { provider: 'gemini' }, onToken: () => {} }).catch((e) => e)
+    expect(err.message).toBe(own.error)
+  })
+
+  it('an embeddings-model quota only pauses embeddings', async () => {
+    const emb = JSON.parse(JSON.stringify(googleDaily))
+    emb.error.details[0].violations[0].quotaDimensions.model = 'gemini-embedding-001'
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 429, headers: { get: () => null }, text: async () => JSON.stringify(emb) })))
+    await callProvider('gemini', 'embeddings', { model: 'gemini-embedding-001' }).catch(() => {})
+    expect(getAiStatus().embedLimitedUntil).toBeGreaterThan(Date.now())
+    expect(getAiStatus().limitedUntil).toBe(0)
+  })
+
+  it('aboutTime formats reset times', () => {
+    expect(aboutTime(30)).toBe('1 min')
+    expect(aboutTime(45 * 60)).toBe('45 min')
+    expect(aboutTime(3600)).toBe('60 min')
+    expect(aboutTime(72100)).toBe('20 hours')
+    expect(aboutTime(5400)).toBe('2 hours')
   })
 })

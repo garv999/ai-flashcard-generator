@@ -1,14 +1,17 @@
 /* ============================================================
-   Cinematic scroll hero — canvas warp field + minimalist overlay
+   Cinematic scroll hero — product-studio stage
+   A centred headline over a lit studio backdrop, with the 3D phone floating
+   above a soft floor. Every colour comes from the theme tokens in index.css,
+   so the hero follows light/dark mode automatically.
    ============================================================ */
 .cine {
   position: relative;
   /* No z-index: a stacking context here (or on .app) breaks the sticky WebGL
      hero's compositing. The workspace overlaps purely via source paint order. */
-  height: 260vh; /* scroll length that scrubs the flight + hand-off */
+  height: 260vh; /* scroll length that scrubs the turn + hand-off */
   /* Being positioned, this 260vh section paints above the (static) workspace
      that overlaps its tail — so it would swallow every click aimed at the
-     workspace. The hero is decorative; only its CTA and scroll cue opt back in. */
+     workspace. The hero is decorative; only its controls opt back in. */
   pointer-events: none;
 }
 
@@ -18,315 +21,248 @@
   height: 100vh;
   height: 100svh;
   overflow: hidden;
-  /* The sticky hero stays pinned above the workspace for its whole 260vh
-     track — long after it has visually faded out. It must never intercept
-     clicks meant for the workspace scrolling underneath. Its own controls
-     (CTA, scroll cue) opt back in below. */
+  /* Pinned for the whole 260vh track, long after it has faded — it must never
+     intercept clicks meant for the workspace scrolling underneath. */
   pointer-events: none;
-  /* Cinematic dawn over a mountain lake — recreated entirely in CSS (no photo):
-     a periwinkle sky with a soft white-pink sun bloom on the horizon, warming
-     the centre, cooling to lavender water below. Reads back-to-front:
-     sun core → reflection → horizon bloom → cool ambient → sky/water. */
-  background:
-    /* bright white-pink sun core, sitting on the horizon line */
-    radial-gradient(15% 9% at 47% 57.5%, rgba(255, 255, 254, 1), rgba(255, 232, 224, 0.72) 40%, transparent 72%),
-    /* sun reflection streaming down the reflective water */
-    radial-gradient(6% 22% at 47% 80%, rgba(255, 235, 228, 0.6), transparent 74%),
-    radial-gradient(12% 9% at 47% 66%, rgba(255, 238, 232, 0.48), transparent 76%),
-    /* broad soft central illumination behind the composition */
-    radial-gradient(68% 54% at 47% 55%, rgba(255, 245, 238, 0.32), transparent 72%),
-    /* wide warm pink-cream horizon bloom */
-    radial-gradient(96% 32% at 47% 59%, rgba(253, 229, 218, 0.8), transparent 74%),
-    /* reflective water sheen just below the horizon line */
-    linear-gradient(180deg, transparent 60%, rgba(206, 212, 244, 0.28) 63.5%, transparent 71%),
-    /* soft pink lift on the water */
-    radial-gradient(64% 16% at 47% 68%, rgba(236, 214, 226, 0.42), transparent 76%),
-    /* cool periwinkle ambient in the upper corners */
-    radial-gradient(72% 52% at 84% 4%, rgba(126, 150, 234, 0.5), transparent 72%),
-    radial-gradient(62% 48% at 10% 3%, rgba(124, 146, 228, 0.42), transparent 72%),
-    /* dark blue-purple foreground floor at the very bottom, for depth */
-    linear-gradient(180deg, transparent 76%, rgba(60, 56, 108, 0.44) 90%, rgba(40, 38, 82, 0.66) 100%),
-    /* dawn sky over water: deeper periwinkle zenith → warm horizon → lavender */
-    linear-gradient(
-      180deg,
-      #596cb4 0%,
-      #7788cb 16%,
-      #abadd9 38%,
-      #e4d3d5 55%,
-      #f0ded7 60%,
-      #c1bce0 74%,
-      #adadd4 100%
-    );
+  /* Studio backdrop: lit in the centre, falling off to the edges. */
+  background: radial-gradient(
+    ellipse 62% 58% at 50% 58%,
+    var(--stage-center) 0%,
+    var(--stage-mid) 55%,
+    var(--stage-edge) 100%
+  );
+  transition: background 0.35s ease;
 }
 
-/* Volumetric cloud bands — soft blurred ellipses at varying scale/opacity to
-   fake depth, drifting very slowly so the sky feels alive but never busy. */
-.cine-stage::before {
-  content: '';
-  position: absolute;
-  inset: -12% -24%;
-  pointer-events: none;
-  background:
-    radial-gradient(36% 8% at 20% 26%, rgba(255, 255, 255, 0.55), transparent 72%),
-    radial-gradient(28% 6% at 66% 18%, rgba(255, 255, 255, 0.45), transparent 74%),
-    radial-gradient(44% 7% at 46% 40%, rgba(255, 246, 236, 0.52), transparent 76%),
-    radial-gradient(24% 5% at 86% 34%, rgba(255, 255, 255, 0.4), transparent 74%),
-    radial-gradient(32% 6% at 10% 48%, rgba(244, 240, 255, 0.5), transparent 76%),
-    radial-gradient(38% 5% at 62% 52%, rgba(255, 250, 250, 0.46), transparent 78%);
-  filter: blur(16px);
-  opacity: 0.6;
-  will-change: transform;
-  animation: cloud-drift 96s ease-in-out infinite alternate;
-}
-@keyframes cloud-drift {
-  from {
-    transform: translate3d(-2%, 0, 0) scale(1);
-  }
-  to {
-    transform: translate3d(3%, -1.2%, 0) scale(1.04);
-  }
-}
-
-/* God rays fanning from the sun. Masked to a soft disc so the beams dissolve
-   long before the edges, and sweeping a couple of degrees over ~40s. */
+/* Floor fall-off toward the bottom edge, so the lower band reads as a floor. */
 .cine-stage::after {
   content: '';
   position: absolute;
-  left: 46%;
-  top: 60%;
-  width: 190vmax;
-  height: 190vmax;
+  inset: auto 0 0 0;
+  height: 26%;
+  background: linear-gradient(180deg, transparent, var(--stage-edge));
+  opacity: 0.7;
   pointer-events: none;
-  background: repeating-conic-gradient(
-    from 196deg at 50% 50%,
-    rgba(255, 241, 219, 0.17) 0deg 2.4deg,
-    transparent 2.4deg 9.5deg
-  );
-  -webkit-mask-image: radial-gradient(closest-side, rgba(0, 0, 0, 0.95), transparent 58%);
-  mask-image: radial-gradient(closest-side, rgba(0, 0, 0, 0.95), transparent 58%);
-  opacity: 0.28;
-  will-change: transform;
-  animation: ray-sweep 44s ease-in-out infinite alternate;
-}
-@keyframes ray-sweep {
-  from {
-    transform: translate(-50%, -50%) rotate(-2deg);
-  }
-  to {
-    transform: translate(-50%, -50%) rotate(2deg);
-  }
 }
 
-/* The 3D phone canvas fills the right column. Decorative only (aria-hidden),
-   so it stays out of hit-testing — otherwise it swallows clicks aimed at the
-   PDF dropzone once the workspace scrolls up beneath it. */
+/* The 3D phone canvas. Decorative only (aria-hidden), so it stays out of
+   hit-testing — otherwise it swallows clicks aimed at the PDF dropzone once the
+   workspace scrolls up beneath it. */
 .phone3d-canvas {
   width: 100% !important;
   height: 100% !important;
   display: block;
   touch-action: pan-y;
   pointer-events: none !important;
+  /* Loaded lazily: stays invisible until the model is in place, then fades in. */
+  opacity: 0;
+  transition: opacity 0.7s ease;
+}
+.phone3d-canvas.is-ready {
+  opacity: 1;
 }
 
-/* Atmosphere + legibility. Layers front-to-back:
-     1. a soft light wash so the ink headline stays crisp over the scene;
-     2. a fog bank sitting on the horizon line;
-     3. hazy distant ridges — deliberately low-contrast and desaturated so they
-        read as far-off ranges dissolving into the haze rather than hard shapes. */
-.cine-scrim {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background:
-    /* legibility wash under the headline (left) — cool lavender-white */
-    radial-gradient(74% 84% at 22% 46%, rgba(238, 240, 255, 0.62), transparent 64%),
-    /* horizon haze — warm pink meeting cool lavender */
-    linear-gradient(
-      180deg,
-      transparent 50%,
-      rgba(250, 232, 228, 0.4) 59%,
-      rgba(206, 200, 234, 0.44) 66%,
-      transparent 82%
-    ),
-    /* overall vertical grade — cool */
-    linear-gradient(180deg, rgba(226, 230, 255, 0.26) 0%, transparent 42%, rgba(196, 192, 226, 0.4) 100%);
-}
-
-/* Distant mountain range — real silhouettes, hazed by atmospheric perspective
-   and masked away near the sun so the light burns through the ridgeline. */
-.cine-scrim::before {
-  content: '';
-  position: absolute;
-  left: -2%;
-  right: -2%;
-  bottom: 40%;
-  height: 16%;
-  background: linear-gradient(180deg, rgba(88, 86, 132, 0.5) 0%, rgba(122, 120, 162, 0.28) 100%);
-  clip-path: polygon(
-    0% 100%, 0% 66%, 5% 52%, 11% 70%, 18% 40%, 25% 62%, 32% 34%, 40% 60%,
-    47% 46%, 54% 68%, 61% 42%, 69% 64%, 77% 36%, 85% 60%, 92% 48%, 100% 66%, 100% 100%
-  );
-  -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 20%, rgba(0, 0, 0, 0.18) 40%, rgba(0, 0, 0, 0.14) 52%, #000 74%, #000 100%);
-  mask-image: linear-gradient(90deg, #000 0%, #000 20%, rgba(0, 0, 0, 0.18) 40%, rgba(0, 0, 0, 0.14) 52%, #000 74%, #000 100%);
-  filter: blur(1.6px);
-  opacity: 0.72;
-}
-
-/* Nearer range — darker and lower, giving the scene depth layering. */
-.cine-scrim::after {
-  content: '';
-  position: absolute;
-  left: -3%;
-  right: -3%;
-  bottom: 37.5%;
-  height: 12%;
-  background: linear-gradient(180deg, rgba(50, 48, 90, 0.8) 0%, rgba(86, 84, 128, 0.44) 100%);
-  clip-path: polygon(
-    0% 100%, 0% 72%, 8% 54%, 15% 76%, 23% 46%, 31% 70%, 39% 52%, 47% 74%,
-    56% 48%, 64% 72%, 72% 56%, 80% 76%, 88% 52%, 95% 70%, 100% 60%, 100% 100%
-  );
-  -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 16%, rgba(0, 0, 0, 0.12) 40%, rgba(0, 0, 0, 0.1) 54%, #000 78%, #000 100%);
-  mask-image: linear-gradient(90deg, #000 0%, #000 16%, rgba(0, 0, 0, 0.12) 40%, rgba(0, 0, 0, 0.1) 54%, #000 78%, #000 100%);
-  filter: blur(1.1px);
-  opacity: 0.82;
-}
-
-/* Depth veil — lavender, matching the stage. Fades in over the hero (text +
-   phone) as the workspace rises, so the scene recedes into depth without a CSS
-   filter on the WebGL canvas (which would break its compositing). */
+/* Depth veil — matches the page canvas. Fades in over the hero (text + phone)
+   as the workspace rises, so the scene recedes without a CSS filter on the
+   WebGL canvas (which would break its compositing). */
 .cine-recede {
   position: absolute;
   inset: 0;
-  /* z-index 2 (not 3): sits at the hero overlay's level so it still veils the
-     phone + copy as they recede, but stays below the rising workspace — on a
-     light theme a veil above the workspace would visibly wash it out. */
+  /* z-index 2: at the overlay's level, so it veils the phone + copy, but below
+     the rising workspace. */
   z-index: 2;
   opacity: 0;
   pointer-events: none;
   will-change: opacity;
-  background:
-    radial-gradient(58% 62% at 72% 44%, rgba(238, 236, 252, 0.6), transparent 66%),
-    linear-gradient(165deg, #dcd9f5 0%, #e6e2f7 45%, #efeafb 100%);
+  background: var(--bg);
 }
 
-/* Overlay content — two columns (text + rotating phone) on desktop */
+/* ---- Overlay: headline on top, phone stage below ----------------------- */
 .cine-overlay {
   position: absolute;
   inset: 0;
   z-index: 2;
-  display: grid;
-  grid-template-columns: 0.92fr 1.08fr;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: clamp(24px, 4vw, 60px);
   width: min(1240px, 100%);
   margin: 0 auto;
-  padding: clamp(24px, 6vw, 80px);
+  padding: clamp(92px, 13vh, 128px) clamp(20px, 5vw, 64px) clamp(18px, 4vh, 40px);
   color: var(--text);
-  /* Raise the whole composition (left content + phone + cards) so it sits higher
-     with less empty space under the nav, matching the reference. Nav is
-     separate, so it stays put. */
-  transform: translateY(-5vh);
-  /* The hero sits at z-index 2, ABOVE the workspace that scrolls up over it.
-     Its copy and phone canvas are purely decorative, so they must never
-     swallow clicks meant for the workspace underneath (topic input, PDF
-     dropzone, generate button). Only the CTA opts back in. */
+  /* Decorative copy + canvas never swallow workspace clicks; buttons opt in. */
   pointer-events: none;
 }
 
-.cine-cta {
-  pointer-events: auto;
-}
-
 .cine-text {
-  text-align: left;
-  min-width: 0;
-  /* Raise the left content group and nudge it left for more breathing room from
-     the phone (position, not transform, so it never fights the GSAP scroll
-     animation on this element). */
   position: relative;
-  top: -4vh;
-  left: -2vw;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  min-width: 0;
 }
 
-/* Right column holds the WebGL phone canvas */
+.cine-eyebrow {
+  margin: 0 0 clamp(12px, 1.8vh, 18px);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.cine-title {
+  margin: 0;
+  font-size: clamp(34px, 4.3vw, 60px);
+  font-weight: 600;
+  line-height: 1.04;
+  letter-spacing: -0.035em;
+  color: var(--text);
+}
+.cine-title em {
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-style: italic;
+  font-weight: 400;
+  font-size: 1.08em;
+  letter-spacing: -0.01em;
+}
+
+.cine-sub {
+  margin: clamp(12px, 2vh, 20px) 0 0;
+  max-width: 520px;
+  font-size: clamp(15px, 1.35vw, 17px);
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+
+.cine-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+  margin-top: clamp(18px, 3vh, 28px);
+}
+
+.cine-cta,
+.cine-cta-ghost {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  height: 48px;
+  padding: 0 24px;
+  border-radius: var(--r-pill);
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 0.2s var(--ease-spring), box-shadow 0.2s ease, background 0.2s ease,
+    border-color 0.2s ease;
+}
+.cine-cta {
+  border: none;
+  color: var(--on-primary);
+  background: var(--grad);
+  box-shadow: var(--shadow-accent);
+}
+.cine-cta-ghost {
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--border-strong);
+}
+.cine-cta svg,
+.cine-cta-ghost svg {
+  width: 16px;
+  height: 16px;
+}
+.cine-cta:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--glow);
+}
+.cine-cta-ghost:hover {
+  transform: translateY(-2px);
+  background: var(--panel-hover);
+}
+.cine-cta:active,
+.cine-cta-ghost:active {
+  transform: translateY(0);
+}
+.cine-cta:focus-visible,
+.cine-cta-ghost:focus-visible,
+.cine-nav-cta:focus-visible,
+.cine-nav-links button:focus-visible,
+.cine-nav-links a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* ---- Phone stage -------------------------------------------------------- */
 .cine-visual {
   position: relative;
-  /* Own stacking context so the podium (z-index -1) sits behind the phone
-     canvas but in front of this column's ambient background. */
   isolation: isolate;
-  align-self: stretch;
-  height: min(86vh, 770px);
-  min-width: 0;
-  /* Nudge the phone (and its floating cards) LEFT toward the page centre so it
-     is central-right rather than pinned to the far right, per the reference. */
-  transform: translateX(-3.5vw);
-  /* Premium presentation for the device — painted behind the (transparent)
-     WebGL canvas so the phone reads as standing on a glass podium:
-       1. a soft elliptical contact shadow directly beneath the device;
-       2. a glossy reflective podium ellipse with a lit core and rim;
-       3. an ambient indigo glow behind the body; and
-       4. a cool blue rim of light up and to the right (the hero key light). */
-  /* Only ambient light for the phone body here — the podium itself is a real
-     element (.cine-podium) so it can read as a solid disc, not a background
-     gradient ring. */
-  background:
-    /* ambient indigo glow behind the device */
-    radial-gradient(52% 42% at 50% 44%, rgba(139, 127, 240, 0.2), transparent 70%),
-    /* cool blue rim light, matching the hero key light */
-    radial-gradient(40% 32% at 62% 30%, rgba(150, 185, 250, 0.2), transparent 72%);
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 260px;
+  margin-top: clamp(8px, 2vh, 20px);
 }
 
-/* ---- Podium: a real glossy cylindrical platform the phone stands on -------- */
-.cine-podium {
+/* Inner wrapper the scroll hand-off transforms (dock: scale + drift + fade),
+   kept separate from .cine-visual's one-shot entrance animation. */
+.cine-phone {
   position: absolute;
-  z-index: -1; /* behind the phone canvas, shown through its transparent areas */
-  left: 50%;
-  bottom: -2%;
-  transform: translateX(-50%);
-  width: 47%;
-  height: 13.5%;
-  border-radius: 50%;
-  /* cylinder SIDE/body — blue-violet, catches a little light mid-height */
-  background: linear-gradient(
-    180deg,
-    rgba(120, 134, 236, 0.72) 0%,
-    rgba(80, 90, 194, 0.85) 38%,
-    rgba(46, 54, 144, 0.72) 100%
-  );
-  box-shadow:
-    /* soft blue-violet glow contained around/under the podium */
-    0 16px 54px 12px rgba(96, 116, 240, 0.55),
-    /* bright top edge highlight (rim where the top surface meets the side) */
-    inset 0 2px 3px rgba(214, 224, 255, 0.6),
-    /* inner base shadow — reads as cylindrical depth */
-    inset 0 -8px 14px rgba(24, 28, 82, 0.62);
-}
-/* glossy elliptical TOP surface sitting flush on the body — the disc top.
-   Wide, with a bright central reflection and a subtle contact shadow where the
-   phone base rests, so the podium reads as one glossy cylinder, not two ovals. */
-.cine-podium-top {
-  position: absolute;
-  left: 50%;
-  top: -28%;
-  transform: translateX(-50%);
-  width: 97%;
-  height: 70%;
-  border-radius: 50%;
-  background:
-    /* soft contact shadow where the phone base meets the top (center-back) */
-    radial-gradient(26% 40% at 50% 22%, rgba(22, 18, 52, 0.32), transparent 72%),
-    /* bright specular reflection near the top */
-    radial-gradient(40% 52% at 45% 32%, rgba(255, 255, 255, 0.9), transparent 62%),
-    /* glossy surface fill: bright → mid → edge */
-    radial-gradient(82% 96% at 50% 42%, rgba(230, 236, 255, 0.95) 0%, rgba(172, 184, 250, 0.84) 46%, rgba(116, 132, 234, 0.62) 100%);
-  box-shadow:
-    /* crisp front rim highlight */
-    inset 0 1px 2px rgba(255, 255, 255, 0.8),
-    /* subtle far-edge (back) shading for curvature */
-    inset 0 -5px 9px rgba(66, 76, 176, 0.42);
+  /* The canvas is taller than the stage (10% above, 14% below) so the phone
+     never gets clipped when perspective pushes its edges outward mid-turn.
+     Iphone3D's camera distance compensates, keeping the phone the same size. */
+  inset: -10% 0 -14% 0;
+  will-change: transform, opacity;
 }
 
-/* ---- Landing nav ------------------------------------------------------ */
+/* Floor elements sit at the phone's base (bottom of the stage). */
+.cine-floor,
+.cine-ring,
+.cine-contact {
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  bottom: 1.5%;
+  transform: translate(-50%, 50%);
+  border-radius: 50%;
+  pointer-events: none;
+}
+.cine-floor {
+  width: min(86vw, 860px);
+  height: clamp(110px, 18vh, 170px);
+  background: radial-gradient(closest-side, var(--floor-glow), transparent);
+}
+.cine-ring {
+  width: min(60vw, 600px);
+  height: clamp(56px, 9vh, 84px);
+  border: 1px solid var(--floor-ring);
+}
+.cine-contact {
+  width: clamp(110px, 12vw, 170px);
+  height: 22px;
+  background: radial-gradient(closest-side, var(--contact), transparent);
+  filter: blur(2px);
+  animation: contact-breathe 10.5s ease-in-out infinite;
+}
+/* Matches the phone's idle float (Iphone3D: sin(t * 0.6)): the shadow tightens
+   as the phone dips toward the floor. */
+@keyframes contact-breathe {
+  0%,
+  100% {
+    transform: translate(-50%, 50%) scale(1);
+    opacity: 0.9;
+  }
+  50% {
+    transform: translate(-50%, 50%) scale(0.86);
+    opacity: 0.7;
+  }
+}
+
+/* ---- Landing nav ------------------------------------------------------- */
 .cine-nav {
   position: absolute;
   z-index: 3;
@@ -334,454 +270,109 @@
   left: 50%;
   transform: translateX(-50%);
   width: min(1280px, 100%);
-  padding: 0 clamp(24px, 5vw, 64px);
-  display: flex;
+  padding: 0 clamp(20px, 5vw, 64px);
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: space-between;
   gap: var(--s-4);
-}
-
-/* Centre marketing links — dark navy on the light dawn sky */
-.cine-nav-links {
-  pointer-events: auto;
-  display: flex;
-  align-items: center;
-  gap: clamp(16px, 2.2vw, 34px);
-}
-.cine-nav-links button {
-  border: none;
-  background: transparent;
-  padding: 6px 2px;
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--text);
-  opacity: 0.82;
-  transition: opacity 0.2s ease, color 0.2s ease;
-}
-.cine-nav-links button:hover {
-  opacity: 1;
-  color: var(--accent);
-}
-/* On narrow viewports the links would crowd the brand + CTA — drop them. */
-@media (max-width: 940px) {
-  .cine-nav-links {
-    display: none;
-  }
 }
 .cine-nav-brand {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 16px 8px 10px;
-  border-radius: var(--r-pill);
-  /* Frosted glass — translucent so the hero background reads through it. */
-  background: rgba(255, 255, 255, 0.34);
-  backdrop-filter: blur(30px) saturate(1.9);
-  -webkit-backdrop-filter: blur(30px) saturate(1.9);
-  border: 1px solid rgba(255, 255, 255, 0.55);
-  box-shadow: 0 14px 34px -18px rgba(60, 56, 130, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  justify-self: start;
 }
 .cine-nav-mark {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   border-radius: 10px;
   background: var(--grad);
-  color: #fff;
-  box-shadow: var(--shadow-accent);
+  color: var(--on-primary);
 }
 .cine-nav-mark svg {
-  width: 17px;
-  height: 17px;
+  width: 18px;
+  height: 18px;
 }
 .cine-nav-name {
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1.15;
+  font-size: 15px;
+  font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--text);
 }
+
+/* Centre links — small, spaced capitals, as in a studio/product site */
+.cine-nav-links {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: clamp(18px, 2.6vw, 36px);
+}
+.cine-nav-links button,
+.cine-nav-links a {
+  border: none;
+  background: transparent;
+  padding: 6px 2px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  line-height: 1.2;
+  text-decoration: none;
+  cursor: pointer;
+  transition: color 0.2s ease;
+}
+.cine-nav-links button:hover,
+.cine-nav-links a:hover {
+  color: var(--text);
+}
+.cine-nav-actions {
+  pointer-events: auto;
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.cine-theme-toggle {
+  background: transparent;
+  border-color: var(--border-strong);
+}
 .cine-nav-cta {
   pointer-events: auto;
-  padding: 10px 22px;
+  height: 38px;
+  padding: 0 18px;
   border: none;
   border-radius: var(--r-pill);
   font-size: 13.5px;
   font-weight: 600;
-  color: #fff;
+  white-space: nowrap;
+  color: var(--on-primary);
   background: var(--grad);
-  box-shadow: var(--shadow-accent), var(--edge-light);
-  transition: transform 0.2s var(--ease-spring), box-shadow 0.2s ease, filter 0.2s ease;
+  cursor: pointer;
+  transition: transform 0.2s var(--ease-spring), box-shadow 0.2s ease;
 }
 .cine-nav-cta:hover {
   transform: translateY(-1px);
-  filter: brightness(1.05);
-  box-shadow: var(--glow), var(--shadow-accent);
+  box-shadow: var(--glow);
 }
-
-/* ---- Hero action row + social proof ----------------------------------- */
-.cine-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--s-3);
-  flex-wrap: wrap;
-  margin-top: clamp(26px, 3.4vw, 40px);
-}
-.cine-cta-ghost {
-  pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 14px 24px;
-  border-radius: var(--r-pill);
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--text);
-  background: rgba(255, 255, 255, 0.78);
-  backdrop-filter: blur(20px) saturate(1.6);
-  -webkit-backdrop-filter: blur(20px) saturate(1.6);
-  border: 1px solid rgba(255, 255, 255, 0.9);
-  box-shadow: 0 12px 30px -18px rgba(60, 56, 130, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  transition: transform 0.2s var(--ease-spring), box-shadow 0.2s ease;
-}
-.cine-cta-ghost svg {
-  width: 15px;
-  height: 15px;
-  color: var(--accent);
-}
-.cine-cta-ghost:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 18px 38px -18px rgba(60, 56, 130, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-}
-
-.cine-proof {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-top: clamp(20px, 2.6vw, 30px);
-}
-.cine-proof-avatars {
-  display: inline-flex;
-}
-.cine-proof-avatars i {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.92);
-  box-shadow: 0 4px 12px -4px rgba(60, 56, 130, 0.4);
-  color: rgba(255, 255, 255, 0.94);
-  overflow: hidden;
-}
-.cine-proof-avatars i svg {
-  width: 15px;
-  height: 15px;
-}
-.cine-proof-avatars i + i {
-  margin-left: -10px;
-}
-.cine-proof-avatars i:nth-child(1) {
-  background: linear-gradient(140deg, #8f9bf5, #5b5fd6);
-}
-.cine-proof-avatars i:nth-child(2) {
-  background: linear-gradient(140deg, #b3a6f0, #7a63e0);
-}
-.cine-proof-avatars i:nth-child(3) {
-  background: linear-gradient(140deg, #9ec3f2, #3e8fc9);
-}
-.cine-proof-avatars i:nth-child(4) {
-  background: linear-gradient(140deg, #f3c7a8, #d99a6c);
-}
-.cine-proof-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-.cine-proof-copy strong {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--text-muted);
-}
-.cine-proof-stars {
-  font-size: 12.5px;
-  letter-spacing: 0.08em;
-  color: #e8a33c;
-}
-.cine-proof-stars em {
-  font-style: normal;
-  margin-left: 6px;
-  color: var(--text-muted);
-  letter-spacing: 0;
-}
-
-/* ---- Floating glass stat cards around the device ---------------------- */
-.cine-cards {
-  position: absolute;
-  /* Sit to the RIGHT of the device, overlapping only its outer edge — as in the
-     reference — rather than covering the screen. */
-  right: -10%;
-  top: 9%;
-  display: flex;
-  flex-direction: column;
-  gap: clamp(11px, 1.5vh, 16px);
-  width: clamp(150px, 11vw, 182px);
-  pointer-events: none;
-}
-
-.cine-card {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 12px 14px;
-  border-radius: var(--r-lg);
-  /* Stronger frosted glass over the hero scene */
-  background: rgba(255, 255, 255, 0.48);
-  backdrop-filter: blur(32px) saturate(1.9);
-  -webkit-backdrop-filter: blur(32px) saturate(1.9);
-  border: 1px solid rgba(255, 255, 255, 0.6);
-  box-shadow:
-    0 18px 40px -18px rgba(60, 56, 130, 0.42),
-    0 6px 14px -8px rgba(60, 56, 130, 0.2),
-    inset 0 1px 0 rgba(255, 255, 255, 0.95);
-  color: var(--text);
-  animation: card-float 7s ease-in-out infinite alternate;
-}
-.cine-card:nth-child(2) {
-  animation-delay: -2.3s;
-  margin-right: 14%;
-}
-.cine-card:nth-child(3) {
-  animation-delay: -4.6s;
-}
-@keyframes card-float {
-  from {
-    transform: translateY(-5px);
+/* On narrow viewports the links would crowd the brand + actions — drop them. */
+@media (max-width: 860px) {
+  .cine-nav {
+    grid-template-columns: 1fr auto;
   }
-  to {
-    transform: translateY(5px);
-  }
-}
-
-.cine-card strong {
-  font-size: 12.5px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-.cine-card-head {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--accent);
-}
-.cine-card-head svg {
-  width: 14px;
-  height: 14px;
-}
-.cine-card-head strong {
-  color: var(--text);
-}
-.cine-card-value {
-  font-size: 17px;
-  font-weight: 700;
-  letter-spacing: -0.03em;
-  line-height: 1.1;
-}
-.cine-card-meta {
-  font-size: 11px;
-  color: var(--text-faint);
-  font-variant-numeric: tabular-nums;
-}
-.cine-card-up {
-  color: var(--ok);
-  font-weight: 600;
-}
-
-/* Coach card — avatar + copy, side by side */
-.cine-card-coach {
-  flex-direction: row;
-  align-items: center;
-  gap: 11px;
-}
-.cine-card-avatar {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  flex-shrink: 0;
-  border-radius: 11px;
-  background: var(--grad);
-  color: #fff;
-  box-shadow: var(--shadow-accent);
-}
-.cine-card-avatar svg {
-  width: 19px;
-  height: 19px;
-}
-.cine-card-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.cine-card-copy em {
-  font-style: normal;
-  font-size: 11px;
-  line-height: 1.35;
-  color: var(--text-muted);
-}
-
-/* Goal progress */
-.cine-card-track {
-  height: 5px;
-  border-radius: var(--r-pill);
-  background: rgba(76, 70, 150, 0.12);
-  overflow: hidden;
-}
-.cine-card-fill {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--grad);
-}
-
-/* Study-time sparkline */
-.cine-card-spark {
-  width: 100%;
-  height: 22px;
-  color: var(--accent);
-  opacity: 0.85;
-}
-
-/* The cards crowd the device on narrow viewports — the phone leads there. */
-@media (max-width: 1180px) {
-  .cine-cards {
+  .cine-nav-links {
     display: none;
   }
 }
 
-/* Inner wrapper the scroll hand-off transforms (dock: scale + drift + fade),
-   kept separate from .cine-visual's one-shot entrance animation. */
-.cine-phone {
-  width: 100%;
-  height: 100%;
-  will-change: transform, opacity;
-}
-
-/* Idempotent entrance stagger for overlay content */
-.cine-overlay [data-hero-in] {
-  opacity: 0;
-  animation: hero-rise 0.9s cubic-bezier(0.4, 0.2, 0.2, 1) forwards;
-}
-.cine-eyebrow[data-hero-in] {
-  animation-delay: 0.15s;
-}
-.cine-title[data-hero-in] {
-  animation-delay: 0.28s;
-}
-.cine-sub[data-hero-in] {
-  animation-delay: 0.41s;
-}
-.cine-cta[data-hero-in] {
-  animation-delay: 0.54s;
-}
-.cine-visual[data-hero-in] {
-  animation-delay: 0.35s;
-  animation-duration: 1.1s;
-}
-@keyframes hero-rise {
-  from {
-    opacity: 0;
-    transform: translateY(34px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-.cine-eyebrow {
-  margin: 0 0 clamp(14px, 2vw, 22px);
-  font-size: clamp(11px, 1.4vw, 13px);
-  font-weight: 700;
-  letter-spacing: 0.28em;
-  text-transform: uppercase;
-  color: var(--accent);
-}
-
-.cine-title {
-  margin: 0;
-  /* Sized so "Learn anything," stays on one line (3-line composition) and the
-     headline stays prominent without dominating, matching the reference.
-     nowrap forces breaks only at the explicit <br>s, so a line never wraps
-     awkwardly at the column edge (it scales down with the viewport instead). */
-  font-size: clamp(27px, 3.05vw, 46px);
-  font-weight: 700;
-  line-height: 1.05;
-  white-space: nowrap;
-  letter-spacing: -0.03em;
-  text-shadow: 0 1px 24px rgba(255, 255, 255, 0.55);
-}
-.cine-title em {
-  font-style: normal;
-  /* Blue → violet accent on the emphasised words (anything / everything) */
-  background: linear-gradient(120deg, #4f86ff 0%, #7b63ff 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-
-.cine-sub {
-  margin: clamp(16px, 2.4vw, 26px) 0 0;
-  max-width: 480px;
-  font-size: clamp(15px, 1.5vw, 18px);
-  line-height: 1.6;
-  color: var(--text-muted);
-  text-shadow: 0 1px 16px rgba(255, 255, 255, 0.55);
-}
-
-.cine-cta {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  padding: 14px 28px;
-  border: none;
-  border-radius: 999px;
-  font-size: 15px;
-  font-weight: 600;
-  color: #fff;
-  background: var(--grad);
-  box-shadow: var(--shadow-accent), var(--edge-light);
-  transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.2s ease,
-    filter 0.2s ease;
-}
-.cine-cta svg {
-  width: 17px;
-  height: 17px;
-}
-.cine-cta:hover {
-  transform: translateY(-2px);
-  filter: brightness(1.06);
-  box-shadow: var(--glow), var(--shadow-accent);
-}
-.cine-cta:active {
-  transform: translateY(0);
-}
-.cine-cta:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--bg), 0 0 0 6px var(--accent-ring);
-}
-
-/* Scroll hint — a classic mouse indicator (outline + animated wheel) stacked
-   above the label. */
+/* ---- Scroll hint (desktop only, bottom-right, clear of the phone) -------- */
 .cine-scroll-hint {
   pointer-events: auto;
   position: absolute;
-  left: 50%;
-  bottom: clamp(20px, 4vh, 40px);
-  transform: translateX(-50%);
+  right: clamp(20px, 4vw, 48px);
+  bottom: clamp(20px, 4vh, 36px);
   z-index: 2;
   display: inline-flex;
   flex-direction: column;
@@ -790,21 +381,22 @@
   padding: 6px 10px;
   border: none;
   background: transparent;
-  color: var(--text-muted);
-  font-size: 12px;
-  letter-spacing: 0.06em;
+  color: var(--text-faint);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  cursor: pointer;
 }
-/* Mouse body — a rounded pill outline */
 .cine-scroll-mouse {
   display: flex;
   justify-content: center;
-  width: 22px;
-  height: 34px;
+  width: 20px;
+  height: 32px;
   padding-top: 6px;
-  border: 2px solid currentColor;
+  border: 1.5px solid currentColor;
   border-radius: var(--r-pill);
 }
-/* Scroll wheel — a small dot that falls and fades, cueing the downward scroll */
 .cine-scroll-wheel {
   width: 3px;
   height: 7px;
@@ -833,48 +425,70 @@
   }
 }
 
-/* ---- Responsive ---- */
+/* ---- Entrance stagger -------------------------------------------------- */
+.cine-overlay [data-hero-in] {
+  opacity: 0;
+  animation: hero-rise 0.9s cubic-bezier(0.4, 0.2, 0.2, 1) forwards;
+}
+.cine-eyebrow[data-hero-in] {
+  animation-delay: 0.15s;
+}
+.cine-title[data-hero-in] {
+  animation-delay: 0.28s;
+}
+.cine-sub[data-hero-in] {
+  animation-delay: 0.41s;
+}
+.cine-actions[data-hero-in] {
+  animation-delay: 0.54s;
+}
+.cine-visual[data-hero-in] {
+  animation-delay: 0.35s;
+  animation-duration: 1.1s;
+}
+@keyframes hero-rise {
+  from {
+    opacity: 0;
+    transform: translateY(34px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ---- Responsive -------------------------------------------------------- */
 @media (max-width: 900px) {
   .cine {
     height: 240vh;
   }
   .cine-overlay {
-    grid-template-columns: 1fr;
-    justify-items: center;
-    gap: clamp(20px, 5vw, 40px);
+    padding-top: clamp(84px, 12vh, 108px);
   }
-  .cine-text {
-    text-align: center;
-    order: 1;
-    top: 0;
-    left: 0;
-  }
-  .cine-visual {
-    order: 2;
-    height: min(52vh, 460px);
-    width: 100%;
-  }
-  .cine-sub {
-    margin-left: auto;
-    margin-right: auto;
+  .cine-scroll-hint {
+    display: none;
   }
 }
 @media (max-width: 560px) {
   .cine {
     height: 220vh;
   }
-  .cine-cta {
+  .cine-actions {
+    flex-direction: column;
     width: 100%;
-    max-width: 320px;
-    justify-content: center;
-    padding: 15px 24px;
   }
-  .cine-visual {
-    height: 42vh;
+  .cine-cta,
+  .cine-cta-ghost {
+    width: 100%;
+    max-width: 300px;
+    justify-content: center;
+  }
+  .cine-nav-name {
+    font-size: 14px;
   }
 }
 
-/* ---- Reduced motion: no flight, no pin, fully legible static hero ---- */
+/* ---- Reduced motion: no turn, no pin, fully legible static hero ---- */
 @media (prefers-reduced-motion: reduce) {
   .cine {
     height: 100vh;
@@ -883,45 +497,15 @@
   .cine-stage {
     position: relative;
   }
-  .cine-scroll-wheel {
+  .cine-scroll-wheel,
+  .cine-contact {
     animation: none;
   }
   .cine-overlay [data-hero-in] {
     opacity: 1;
     animation: none;
   }
-  /* The atmosphere stays, but stops moving. */
-  .cine-stage::before,
-  .cine-stage::after {
-    animation: none;
-  }
-}
-
-/* ============================================================
-   Hero mobile-fit polish (UI refinement — additive overrides).
-   On small screens the stacked text + phone exceeded the 100vh stage, so
-   `align-items: center` pushed the eyebrow up under the nav (clipping) and the
-   phone down into the scroll cue (overlap). Start the content below the nav and
-   size the phone so everything sits inside the fold. Desktop is untouched.
-   ============================================================ */
-@media (max-width: 900px) {
-  .cine-overlay {
-    align-content: start;
-    padding-top: clamp(78px, 11vh, 108px);
-    gap: clamp(12px, 3vw, 24px);
-  }
-  .cine-visual {
-    height: min(46vh, 420px);
-  }
-  .cine-sub {
-    margin-top: clamp(12px, 2vw, 20px);
-  }
-  .cine-cta {
-    margin-top: clamp(18px, 3vw, 30px);
-  }
-}
-@media (max-width: 560px) {
-  .cine-visual {
-    height: 40vh;
+  .phone3d-canvas {
+    transition: none;
   }
 }
