@@ -1,4 +1,4 @@
-import { useCallback, useState, useEffect, useMemo, useSyncExternalStore } from 'react'
+import { useCallback, useState, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import Header from './components/Header.jsx'
 import Ambient from './components/Ambient.jsx'
 import CinematicHero from './components/CinematicHero.jsx'
@@ -16,6 +16,7 @@ import { AlertIcon, LogInIcon, CloseIcon } from './components/Icons.jsx'
 import { generateFlashcards, generateFlashcardsFromContent } from './services/aiService.js'
 import { fetchProviderStatus, getAiStatus, subscribeAiStatus } from './services/aiProxy.js'
 import { schedule } from './services/srs.js'
+import { isTemplateDeck } from './services/legacyTemplates.js'
 import { recordReviewEvent } from './services/ml/index.js'
 import {
   recordReviewEvaluation,
@@ -345,6 +346,34 @@ export default function App() {
     }
   }
 
+  // One-time cleanup: remove decks made by the old offline topic generator
+  // (template cards like "X is a key concept…"), for guests and signed-in users.
+  const cleanedRef = useRef(new Set())
+  const [removedTemplates, setRemovedTemplates] = useState(0)
+  useEffect(() => {
+    if (decksLoading) return
+    const junk = sets.filter((d) => isTemplateDeck(d) && !cleanedRef.current.has(d.id))
+    if (!junk.length) return
+    const ids = new Set(junk.map((d) => d.id))
+    ids.forEach((id) => cleanedRef.current.add(id))
+    for (const id of ids) {
+      if (user) {
+        deleteDeck(user.uid, id).catch((err) => console.error('[Flashcards] Template cleanup failed:', err))
+        deleteChat(user.uid, id).catch(() => {})
+      } else {
+        deleteLocalChat(id)
+      }
+      deleteIndex({ deckId: id, user: user || null }).catch(() => {})
+    }
+    if (!user) {
+      // Signed in, the realtime listener drops them; locally we do it here.
+      const remaining = sets.filter((d) => !ids.has(d.id))
+      setSets(remaining)
+      setActiveId((cur) => (cur && !ids.has(cur) ? cur : remaining[0]?.id ?? null))
+    }
+    setRemovedTemplates((n) => n + ids.size)
+  }, [sets, decksLoading, user])
+
   async function handleDelete(id) {
     if (user) {
       try {
@@ -626,6 +655,25 @@ export default function App() {
               <button className="demo-hint-btn" onClick={() => setShowAuth(true)}>
                 <LogInIcon style={{ width: 15, height: 15, verticalAlign: '-3px', marginRight: 6 }} />
                 Sign in to sync
+              </button>
+            </div>
+          )}
+
+          {removedTemplates > 0 && (
+            <div className="banner warn" role="status">
+              <AlertIcon />
+              <span>
+                Removed {removedTemplates === 1 ? 'a deck' : `${removedTemplates} decks`} of placeholder
+                cards that were made while Gemini was unavailable. Generate {removedTemplates === 1 ? 'it' : 'them'}{' '}
+                again for real AI cards.
+              </span>
+              <button
+                type="button"
+                className="banner-dismiss"
+                onClick={() => setRemovedTemplates(0)}
+                aria-label="Dismiss"
+              >
+                <CloseIcon />
               </button>
             </div>
           )}
